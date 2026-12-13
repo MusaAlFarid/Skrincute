@@ -91,6 +91,8 @@ async function main() {
   // 5 layar awal + stack 1920 + galeri horizontal (dipendekkan 2700 → 900) + 2 section.
   assert.strictEqual(data.height, 4000 + 1920 + 900 + 800 + 800, 'tinggi halaman');
   assert(!JSON.stringify(data.animations).includes('undefined'), 'no undefined');
+  assert(data.animations.every((a) => /^[A-Z0-9].*\.$/.test(a.description) && !/div\.|span\./.test(a.description)), 'description');
+  console.log(data.animations.map((a) => a.description).join('\n'));
   const titles = data.animations.map((a) => a.title);
   for (const wanted of ['Fade up', 'Scroll stack card', 'Horizontal scroll', 'Tab switch', 'Text reveal'])
     assert(titles.some((title) => title.startsWith(wanted)), 'tidak ada: ' + wanted);

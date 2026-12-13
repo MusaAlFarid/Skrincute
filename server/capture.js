@@ -228,13 +228,14 @@ async function recordTabs(page, view, report) {
       });
       await button.evaluate((el) => el.click());
       await sleep(80);
-      timing ||= await page.evaluate(() => {
-        const a = document.getAnimations().find((x) => x.effect && Number(x.effect.getTiming().duration) > 0);
+      timing ||= await page.evaluate((i) => {
+        const box = document.querySelector(`[data-gs-tabs="${i}"]`);
+        const a = box.getAnimations({ subtree: true }).find((x) => x.effect && Number(x.effect.getTiming().duration) > 0);
         if (!a) return null;
         const t = a.effect.getTiming();
         const first = a.effect.getKeyframes()[0];
         return { duration: Number(t.duration), easing: first && first.easing !== 'linear' ? first.easing : t.easing };
-      });
+      }, g.i);
       await sleep(700);
       await page.evaluate(() => window.__gs.freeze());
       if (clip.width > 1 && clip.height > 1) frames.push({ ...show(PNG.sync.read(await page.screenshot({ clip }))), label });
@@ -288,6 +289,7 @@ function group(found) {
       kind: g.kind,
       name: g.name,
       selector: g.selector,
+      who: g.who,
       count: g.elements.size,
       rect: g.rect,
       trigger: g.scrollLinked ? 'Scroll position (scrubbed)' : g.trigger,
@@ -397,7 +399,7 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
       ...effects.map(({ fx, ...e }) => moved(e)),
       ...tabs.map((t) => ({ ...t, section: sectionAt(sections, t.rect.y + Math.min(t.rect.h, view.height) / 2) })),
     ].sort((a, b) => a.section - b.section || a.rect.y - b.rect.y)
-      .map((a, i) => ({ ...a, n: i + 1 }));
+      .map((a, i) => ({ ...a, n: i + 1, description: naming.sentence(a) }));
     report(96, 'Sending result');
     return {
       title: await page.title(),

@@ -12,22 +12,11 @@ const COLOR = {
   line: { r: 0.9, g: 0.9, b: 0.9 },
   surface: { r: 0.96, g: 0.96, b: 0.96 },   // #F5F5F5
   white: { r: 1, g: 1, b: 1 },
-  chip: { r: 0.9, g: 0.96, b: 1 },
-  chipInk: { r: 0, g: 0.39, b: 0.7 },       // 6.3:1 on chip
 };
 const FONT = { regular: 'Regular', medium: 'Medium', bold: 'Semi Bold' };
 const CARD = 400;   // width of a normal card
 const STATE = 320;  // width of one state in a horizontal row
 const solid = (color) => [{ type: 'SOLID', color }];
-
-const KIND = {
-  'css-animation': 'CSS animation',
-  'css-transition': 'CSS transition',
-  waapi: 'Web Animations API',
-  js: 'JavaScript (estimated)',
-  scroll: 'Scroll effect',
-  tabs: 'Interaction',
-};
 
 // The server can be older or newer than the plugin: fill every field so nothing reads "undefined".
 function clean(a, i) {
@@ -35,10 +24,9 @@ function clean(a, i) {
   return {
     n: Number.isFinite(a.n) ? a.n : i + 1,
     title: str(a.title, str(a.name, 'Animation')),
-    kind: KIND[a.kind] || 'Animation',
     wide: a.kind === 'tabs' || a.kind === 'scroll',
     scroll: a.kind === 'scroll',
-    selector: str(a.selector, ''),
+    description: str(a.description, ''),
     count: Number(a.count) || 1,
     section: a.section,
     rect: a.rect || { x: 0, y: 0, w: 0, h: 0 },
@@ -105,16 +93,6 @@ function marker(n) {
   node.strokes = solid(COLOR.white);
   node.strokeWeight = 2;
   node.appendChild(text(String(n), 12, COLOR.white, 'bold'));
-  return node;
-}
-
-function chip(label) {
-  const node = stack(label, 'HORIZONTAL', 0);
-  node.paddingLeft = node.paddingRight = 8;
-  node.paddingTop = node.paddingBottom = 3;
-  node.cornerRadius = 4;
-  node.fills = solid(COLOR.chip);
-  node.appendChild(text(label, 11, COLOR.chipInk, 'medium'));
   return node;
 }
 
@@ -200,11 +178,7 @@ function card(a) {
   addText(head, text(a.title, 15, COLOR.ink, 'bold', 20), width - 38);
   node.appendChild(head);
 
-  const tags = stack('Tags', 'HORIZONTAL', 6);
-  tags.appendChild(chip(a.kind));
-  if (a.count > 1) tags.appendChild(chip(`${a.count} elements`));
-  node.appendChild(tags);
-  if (a.selector) addText(node, text(a.selector, 11, COLOR.muted, 'regular', 16), width);
+  if (a.description) addText(node, text(a.description, 13, COLOR.ink, 'regular', 20), width);
 
   if (a.frames.length) node.appendChild(frames(a, width));
   node.appendChild(specTable(specs(a), width));

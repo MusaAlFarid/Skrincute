@@ -17,6 +17,46 @@
   let lastMutation = 0;
   let off = false;
 
+  // Describe an element the way a designer would: "heading", "image", "full-screen overlay".
+  const quote = (node) => (node ? (node.innerText || node.textContent || '').trim().replace(/\s+/g, ' ') : '');
+  const clip = (s) => (s.length > 40 ? s.slice(0, 38).trimEnd() + '…' : s);
+  function who(el) {
+    const tag = el.tagName.toLowerCase();
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const heading = el.closest('h1,h2,h3,h4');
+    const role = el.getAttribute('role') || '';
+    const cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+    const text = clip(quote(el));
+    if (heading && heading !== el) {
+      const t = quote(el);
+      return { noun: t && !/\s/.test(t) && t.length > 1 ? 'word' : t.length === 1 ? 'letter' : 'line', plural: t.length === 1 ? 'letters' : !/\s/.test(t) ? 'words' : 'lines', context: clip(quote(heading)) };
+    }
+    if (/^h[1-4]$/.test(tag)) return { noun: 'heading', plural: 'headings', text };
+    if (tag === 'img' || tag === 'picture' || (cs.backgroundImage !== 'none' && !text)) return { noun: 'image', plural: 'images' };
+    if (tag === 'video') return { noun: 'video', plural: 'videos' };
+    if (tag === 'svg' || tag === 'path' || el.closest('svg')) return { noun: 'illustration', plural: 'illustrations' };
+    if (tag === 'canvas') return { noun: '3D / canvas graphic', plural: 'canvas graphics' };
+    if (tag === 'button' || role === 'button' || /\bbtn|button/.test(cls)) return { noun: 'button', plural: 'buttons', text };
+    if (tag === 'a') return { noun: 'link', plural: 'links', text };
+    if (tag === 'nav' || tag === 'header') return { noun: 'navigation bar', plural: 'navigation bars' };
+    if (tag === 'p' || tag === 'blockquote') return { noun: 'paragraph', plural: 'paragraphs' };
+    if (tag === 'li' || tag === 'article' || /card/.test(cls)) return { noun: 'card', plural: 'cards', text: '' };
+    if (tag === 'input' || tag === 'form' || tag === 'textarea') return { noun: 'form field', plural: 'form fields' };
+    if (/logo/.test(cls) || /logo/.test(el.id)) return { noun: 'logo', plural: 'logos' };
+    // A layer stretched over its parent or the screen.
+    const parent = el.parentElement && el.parentElement.getBoundingClientRect();
+    const covers = /absolute|fixed/.test(cs.position) && parent && r.width >= parent.width * 0.9 && r.height >= parent.height * 0.9;
+    if (covers || (r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.8))
+      return r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.6
+        ? { noun: 'full-screen overlay', plural: 'full-screen overlays' } : { noun: 'background layer', plural: 'background layers' };
+    if (/track|marquee|ticker|slider|carousel/.test(cls)) return { noun: 'strip', plural: 'strips' };
+    if (el.querySelector('h1,h2,h3')) return { noun: 'block', plural: 'blocks', context: clip(quote(el.querySelector('h1,h2,h3'))) };
+    if (el.querySelector('img,picture') && !text) return { noun: 'image', plural: 'images' };
+    if (text && text.length < 40 && !el.children.length) return { noun: 'text', plural: 'text items', text };
+    return { noun: 'element', plural: 'elements' };
+  }
+
   const label = (el, pseudo) => {
     let s = el.tagName.toLowerCase();
     if (el.id) s += '#' + el.id;
@@ -73,6 +113,7 @@
         kind,
         name: a.animationName || a.transitionProperty || a.id || '',
         selector: label(effect.target, effect.pseudoElement),
+        who: who(effect.target),
         ...textInfo(effect.target),
         rect: pageRect(effect.target),
         duration: onClock && typeof timing.duration === 'number' ? Math.round(timing.duration) : null,
@@ -118,6 +159,7 @@
       kind: 'js',
       name: '',
       selector: label(el),
+      who: who(el),
       ...textInfo(el),
       rect: pageRect(el),
       start: w.start,

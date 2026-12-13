@@ -112,4 +112,126 @@ function name(a) {
   return result + stagger;
 }
 
-module.exports = { name };
+// ---------- One plain-English sentence per animation ----------
+
+const secs = (ms) => {
+  const v = ms / 1000;
+  return (v < 10 ? Math.round(v * 100) / 100 : Math.round(v)) + ' s';
+};
+const EASING = {
+  linear: 'at a constant speed', ease: 'with ease', 'ease-in': 'with ease-in',
+  'ease-out': 'with ease-out', 'ease-in-out': 'with ease-in-out',
+};
+const easingWords = (e) => {
+  if (!e || /unknown|—/.test(e)) return '';
+  if (EASING[e]) return EASING[e];
+  if (/^steps/.test(e)) return 'in steps';
+  if (/spring/.test(e)) return 'with a springy curve';
+  return `with a ${e.replace(/\s*\(cubic-bezier.*\)/, '')} curve`;
+};
+
+// "fade in" → "fades in" for a single subject.
+const conjugate = (phrase, plural) => {
+  if (plural) return phrase;
+  return phrase.replace(/^(\S+)/, (w) => (w === 'are' ? 'is' : /(sh|ch|x|s)$/.test(w) ? w + 'es' : w + 's'));
+};
+const px = (v) => `${Math.round(Math.abs(v))} px`;
+const pct = (v) => `${Math.round(v * 100)}%`;
+
+function action(a) {
+  const { out } = tracks(a.props || []);
+  const first = (k, d) => (out[k] ? out[k][0] : d);
+  const last = (k, d) => (out[k] ? out[k][out[k].length - 1] : d);
+  const dy = last('y', 0) - first('y', 0);
+  const dx = last('x', 0) - first('x', 0);
+  const full = a.title.replace(/ \(stagger\)$/, '');
+  const title = full.replace(/ by (letter|word)$/, '');
+  const unit = / by letter$/.test(full) ? 'letter by letter' : / by word$/.test(full) ? 'word by word' : 'line by line';
+  const verbs = {
+    'Fade in': 'fade in from invisible to fully visible',
+    'Fade out': 'fade out until invisible',
+    'Fade up': `fade in while rising ${px(dy)}`,
+    'Fade down': `fade in while dropping ${px(dy)}`,
+    'Slide in from left': `slide in ${px(dx)} from the left while fading in`,
+    'Slide in from right': `slide in ${px(dx)} from the right while fading in`,
+    'Zoom in': `fade in while growing from ${pct(first('scale', 1))} to ${pct(last('scale', 1))}`,
+    'Zoom out': `fade in while shrinking from ${pct(first('scale', 1))} to ${pct(last('scale', 1))}`,
+    'Blur in': 'come into focus from a blur',
+    'Blur out': 'blur out of focus',
+    'Pop in': 'pop in, overshooting slightly before settling',
+    'Flip in': 'flip into view in 3D',
+    Flip: 'flip over in 3D',
+    'Rotate in': 'rotate into view while fading in',
+    'Mask / wipe reveal': 'are revealed by a moving mask',
+    'Line draw (SVG)': 'draw its line in from start to end',
+    'Line draw loop (SVG)': 'draw its line in a continuous loop',
+    Typewriter: 'type out character by character',
+    Shake: 'shake side to side', Bounce: 'bounce up and down', Pulse: 'pulse, growing and shrinking',
+    Wiggle: 'wiggle back and forth', Spin: 'spin continuously', Marquee: 'scroll sideways in a continuous loop',
+    Float: 'float gently up and down', Sway: 'sway gently side to side', Blink: 'blink on and off',
+    'Shimmer / skeleton': 'show a shimmer sweeping across, like a loading placeholder',
+    'Morph loop': 'morph its shape in a loop', Morph: 'morph into a new shape',
+    'Gradient / color shift': 'shift its colors in a loop', 'Loop animation': 'repeat in a loop',
+    'Spring slide': `move ${px(Math.hypot(dx, dy))} with a springy bounce`,
+    Slide: `move ${px(Math.hypot(dx, dy))}${Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? ' to the right' : ' to the left') : dy > 0 ? ' down' : ' up'}`,
+    'Scale up': `grow from ${pct(first('scale', 1))} to ${pct(last('scale', 1))}`,
+    'Scale down': `shrink from ${pct(first('scale', 1))} to ${pct(last('scale', 1))}`,
+    Rotate: 'rotate', 'Shadow lift': 'lift up with a growing shadow', 'Accordion / expand': 'expand open',
+    'Width expand': 'grow wider', 'Color change': 'change color', Transition: 'change',
+    Parallax: 'move at a different speed from the page, creating depth',
+    'Scroll zoom': 'zoom as you scroll', 'Scroll progress bar': 'fill up to show how far you have scrolled',
+    'Scroll fade': 'fade in step with the scroll', 'Scroll mask reveal': 'are revealed by a mask that follows the scroll',
+    'Text reveal': `reveal ${unit}, rising and fading in`,
+    'Text mask reveal': `slide up ${unit} from behind a mask`,
+    'Blur text reveal': `sharpen in ${unit} from a blur`,
+  };
+  return verbs[title] || 'change';
+}
+
+const FIXED = {
+  'Scroll stack card': 'Cards pin near the top of the screen and stack on top of each other as you scroll.',
+  'Horizontal scroll': 'The section pins in place and its content slides sideways as you scroll down.',
+  'Horizontal swipe': 'A row of content that you swipe or drag sideways to see more.',
+  'Pinned scroll': 'The section pins in place while its content changes as you scroll.',
+  'Scroll zoom (pinned)': 'The section pins in place and its content zooms as you scroll.',
+  'Scroll fade sequence (pinned)': 'The section pins in place and its content fades from one step to the next as you scroll.',
+  'Slider / carousel': 'Clicking the dots or arrows slides to the next item.',
+};
+
+function sentence(a) {
+  const plural = a.count > 1;
+  if (FIXED[a.title]) return FIXED[a.title];
+  if (a.title === 'Tab switch') {
+    const t = a.duration ? ` over ${secs(a.duration)}` : '';
+    return `Clicking a tab swaps the content panel${t}${a.easing && a.easing !== '—' ? ' ' + easingWords(a.easing) : ''}.`;
+  }
+  const who = a.who || { noun: 'element', plural: 'elements' };
+  const byUnit = /Text|Typewriter/.test(a.title) && who.context;
+  let subject;
+  if (byUnit) subject = `The heading “${who.context}”`;
+  else if (plural) subject = `${a.count} ${who.plural}${who.context ? ` in “${who.context}”` : ''}`;
+  else subject = `The ${who.noun}${who.text ? ` “${who.text}”` : who.context ? ` with the heading “${who.context}”` : ''}`;
+  const many = plural && !byUnit;
+
+  const parts = [`${subject} ${conjugate(action(a), many)}`];
+  const approx = a.estimated ? 'about ' : '';
+  if (a.iterations !== 'infinite' && a.duration) parts.push(`over ${approx}${secs(a.duration)}`);
+  else if (a.iterations === 'infinite' && a.duration) parts.push(`every ${approx}${secs(a.duration)}`);
+  const ease = a.iterations === 'infinite' ? '' : easingWords(a.easing);
+  let text = parts.join(' ') + (ease ? ' ' + ease : '');
+
+  const d = (a.delays || []).filter(Number.isFinite);
+  if ((plural || byUnit) && d.length > 1) text += `, one after another ${secs(d[1] - d[0])} apart`;
+  else if (d.length === 1 && d[0] >= 100) text += `, after a ${secs(d[0])} delay`;
+
+  const trigger = String(a.trigger || '');
+  if (a.iterations !== 'infinite') {
+    if (/page load/i.test(trigger)) text += ', as soon as the page loads';
+    else if (/scrubbed/i.test(trigger)) text += ', following the scroll position';
+    else if (/^On scroll/i.test(trigger)) text += many ? ', when they scroll into view' : ', when it scrolls into view';
+    else if (/click/i.test(trigger)) text += ', when clicked';
+  }
+  return text + '.';
+}
+
+module.exports = { name, sentence };
