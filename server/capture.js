@@ -25,6 +25,18 @@ function crop(png, x, y, w, h) {
 
 const frame = (label, png) => ({ label, data: b64(png), w: png.width, h: png.height });
 
+// Screenshot just one area of the screen (CSS px). Size comes from the PNG header, no decoding.
+async function shotOf(page, label, x, y, w, h) {
+  const view = page.viewportSize();
+  const x0 = Math.max(0, x);
+  const y0 = Math.max(0, y);
+  const x1 = Math.min(view.width, x + w);
+  const y1 = Math.min(view.height, y + h);
+  if (x1 - x0 < 2 || y1 - y0 < 2) return null;
+  const buffer = await page.screenshot({ clip: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } });
+  return { label, data: buffer.toString('base64'), w: buffer.readUInt32BE(16), h: buffer.readUInt32BE(20) };
+}
+
 // Tunggu halaman diam. onShot dipanggil selama masih ada animasi JavaScript.
 async function settle(page, { onShot, max = 5000 } = {}) {
   const until = Date.now() + max;
@@ -66,9 +78,14 @@ const scrollTo = (y) => {
 async function record(page, view, scale, warnings, report) {
   const found = [];
 
+  // The same animation on the same element is recorded once (it can replay when the element re-enters the screen).
+  const recorded = new Set();
   async function drainCss() {
     const items = await page.evaluate(() => window.__gs.takeCss());
     for (const item of items) {
+      const key = [item.el, item.kind, item.name].join('|');
+      if (recorded.has(key)) continue;
+      recorded.add(key);
       item.frames = [];
       if (!item.scrollLinked && item.duration && found.length < MAX_ANIMATIONS * 3) {
         const steps = [['start', 0], ['middle', 0.5], ['end', 1]];
@@ -83,8 +100,8 @@ async function record(page, view, scale, warnings, report) {
           const h = Math.max(...all.map((r) => r.y + r.h)) + 8 - y;
           for (const [name, p] of steps) {
             await page.evaluate(([id, q]) => window.__gs.seek(id, q), [item.id, p]);
-            const shot = crop(PNG.sync.read(await page.screenshot()), x * scale, y * scale, w * scale, h * scale);
-            if (shot) item.frames.push(frame(name, shot));
+            const shot = await shotOf(page, name, x, y, w, h);
+            if (shot) item.frames.push(shot);
           }
         }
         if (back !== null) await page.evaluate(scrollTo, back);
@@ -136,7 +153,7 @@ async function record(page, view, scale, warnings, report) {
   for (const item of found) item.trigger = 'On page load';
 
   await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
-  const step = Math.round(view.height * 0.5);
+  const step = Math.round(view.height * 0.75);
   let last = -1;
   for (let i = 0; i < Math.ceil(MAX_HEIGHT / step); i++) {
     shots.length = 0;
@@ -343,6 +360,43 @@ async function shoot(page, view, inner, scale, warnings, report) {
   return { slices, height: height / scale };
 }
 
+// One running browser per proxy setting, reused between captures and closed after 10 idle minutes.
+const browsers = new Map();
+const IDLE = 10 * 60 * 1000;
+
+function getBrowser(proxy) {
+  const key = proxy || '';
+  const known = browsers.get(key);
+  if (known) {
+    clearTimeout(known.timer);
+    return known.ready.then((b) => (b.isConnected() ? b : (browsers.delete(key), getBrowser(proxy))));
+  }
+  const ready = chromium.launch(proxy ? { proxy: { server: proxy, bypass: '<-loopback>' } } : {});
+  browsers.set(key, { ready });
+  ready.catch(() => browsers.delete(key));
+  return ready;
+}
+
+function idleLater(proxy) {
+  const entry = browsers.get(proxy || '');
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => {
+    browsers.delete(proxy || '');
+    entry.ready.then((b) => b.close()).catch(() => {});
+  }, IDLE);
+  entry.timer.unref();
+}
+
+async function shutdown() {
+  const all = [...browsers.values()];
+  browsers.clear();
+  for (const entry of all) {
+    clearTimeout(entry.timer);
+    await entry.ready.then((b) => b.close()).catch(() => {});
+  }
+}
+
 async function capture({ url, width = 1440, scale = 1, animations = true }, { proxy, onProgress = () => {}, signal } = {}) {
   const stopped = () => new Error('Capture stopped.');
   if (signal && signal.aborted) throw stopped();
@@ -358,12 +412,14 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
   scale = scale === 2 ? 2 : 1;
   width = Math.min(Math.max(Math.round(width) || 1440, 320), MAX_IMAGE / scale);
   const height = width < 600 ? 844 : 900;
-  const browser = await chromium.launch(proxy ? { proxy: { server: proxy, bypass: '<-loopback>' } } : {});
+  const browser = await getBrowser(proxy);
   // Stopping closes the browser at once, so whatever step is running fails right away.
-  const onAbort = () => browser.close().catch(() => {});
+  let context = null;
+  const onAbort = () => { if (context) context.close().catch(() => {}); };
   if (signal) signal.addEventListener('abort', onAbort, { once: true });
   try {
-    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale });
+    context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale });
+    if (signal && signal.aborted) throw stopped();
     await context.addInitScript({ path: path.join(__dirname, 'recorder.js') });
     const page = await context.newPage();
     report(6, 'Opening page');
@@ -424,8 +480,9 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
     throw signal && signal.aborted ? stopped() : error;
   } finally {
     if (signal) signal.removeEventListener('abort', onAbort);
-    await browser.close();
+    if (context) await context.close().catch(() => {});
+    idleLater(proxy);
   }
 }
 
-module.exports = { capture };
+module.exports = { capture, shutdown };

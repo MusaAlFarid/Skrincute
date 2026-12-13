@@ -4,7 +4,7 @@ const http = require('http');
 const path = require('path');
 const vm = require('vm');
 const { PNG } = require('pngjs');
-const { capture } = require('../capture');
+const { capture, shutdown } = require('../capture');
 const { startProxy } = require('../proxy');
 const naming = require('../names');
 
@@ -146,6 +146,7 @@ async function main() {
   await assert.rejects(capture({ url, width: 1200 }, { proxy: `http://127.0.0.1:${proxy.address().port}` }), 'alamat internal harus ditolak');
 
   proxy.close();
+  await shutdown();
   server.close();
   console.log('SEMUA TES LULUS');
 }
