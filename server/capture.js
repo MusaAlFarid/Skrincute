@@ -343,10 +343,13 @@ async function shoot(page, view, inner, scale, warnings, report) {
   return { slices, height: height / scale };
 }
 
-async function capture({ url, width = 1440, scale = 1, animations = true }, { proxy, onProgress = () => {} } = {}) {
+async function capture({ url, width = 1440, scale = 1, animations = true }, { proxy, onProgress = () => {}, signal } = {}) {
+  const stopped = () => new Error('Capture stopped.');
+  if (signal && signal.aborted) throw stopped();
   // Persentase tidak pernah mundur, walau tinggi halaman bertambah saat lazy load.
   let percent = 0;
   const report = (value, text) => {
+    if (signal && signal.aborted) throw stopped();
     percent = Math.max(percent, Math.round(value));
     onProgress(percent, text);
   };
@@ -356,6 +359,9 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
   width = Math.min(Math.max(Math.round(width) || 1440, 320), MAX_IMAGE / scale);
   const height = width < 600 ? 844 : 900;
   const browser = await chromium.launch(proxy ? { proxy: { server: proxy, bypass: '<-loopback>' } } : {});
+  // Stopping closes the browser at once, so whatever step is running fails right away.
+  const onAbort = () => browser.close().catch(() => {});
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
   try {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale });
     await context.addInitScript({ path: path.join(__dirname, 'recorder.js') });
@@ -414,7 +420,10 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
       animations: all,
       warnings,
     };
+  } catch (error) {
+    throw signal && signal.aborted ? stopped() : error;
   } finally {
+    if (signal) signal.removeEventListener('abort', onAbort);
     await browser.close();
   }
 }

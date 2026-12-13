@@ -132,6 +132,16 @@ async function main() {
   await figma.ui.onmessage({ type: 'build', data });
   assert.strictEqual(figma.messages.at(-1).type, 'done', figma.messages.at(-1).text);
 
+  // Stopping a capture halfway ends it quickly with a clear message.
+  const controller = new AbortController();
+  const begun = Date.now();
+  const stoppedRun = capture({ url, width: 1200 }, {
+    signal: controller.signal,
+    onProgress: (p) => { if (p >= 12) controller.abort(); },
+  });
+  await assert.rejects(stoppedRun, /Capture stopped/);
+  assert(Date.now() - begun < 15000, 'stop is quick');
+
   const proxy = await startProxy();
   await assert.rejects(capture({ url, width: 1200 }, { proxy: `http://127.0.0.1:${proxy.address().port}` }), 'alamat internal harus ditolak');
 

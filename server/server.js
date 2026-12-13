@@ -56,15 +56,19 @@ async function main() {
         if (!['http:', 'https:'].includes(url.protocol)) throw new Error('The URL must start with http:// or https://.');
         await resolve(url.hostname);
         console.log('capturing', url.href);
-        // Balasan bertahap: satu objek JSON per baris (progress, lalu hasil atau error).
+        // Streamed reply: one JSON object per line (progress, then the result or an error).
         res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Access-Control-Allow-Origin': '*' });
         const line = (data) => res.write(JSON.stringify(data) + '\n');
+        // The plugin's Stop button closes the connection: stop the capture too.
+        const controller = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) controller.abort(); });
         const result = await capture({ ...options, url: url.href },
-          { proxy: proxyUrl, onProgress: (progress, text) => line({ progress, text }) });
+          { proxy: proxyUrl, signal: controller.signal, onProgress: (progress, text) => line({ progress, text }) });
         line({ result });
         res.end();
       } catch (error) {
-        console.error(error.message);
+        console.log(error.message);
+        if (res.destroyed) return;
         const message = error.message.split('\n')[0];
         if (res.headersSent) res.end(JSON.stringify({ error: message }) + '\n');
         else send(res, 400, { error: message });
