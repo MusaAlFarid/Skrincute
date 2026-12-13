@@ -1,0 +1,233 @@
+// Disuntikkan ke halaman sebelum skrip halaman jalan. Merekam animasi CSS/WAAPI dan JavaScript.
+(() => {
+  if (window.__gs || window.top !== window) return;
+
+  const seen = new WeakSet();
+  const live = new Map();   // id -> Animation yang sedang ditahan
+  const queue = [];         // animasi CSS/WAAPI baru, menunggu dipotret
+  const watch = new Map();  // elemen yang style-nya diubah JavaScript
+  const jsDone = [];
+  const hidden = [];
+  let nextId = 1;
+  const elementIds = new WeakMap();
+  const elementId = (el) => {
+    if (!elementIds.has(el)) elementIds.set(el, nextId++);
+    return elementIds.get(el);
+  };
+  let lastMutation = 0;
+  let off = false;
+
+  const label = (el, pseudo) => {
+    let s = el.tagName.toLowerCase();
+    if (el.id) s += '#' + el.id;
+    else if (typeof el.className === 'string' && el.className.trim())
+      s += '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.');
+    const text = (el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 30);
+    return s + (pseudo || '') + (text ? ` “${text}”` : '');
+  };
+
+  const scrollOffset = () => {
+    const s = window.__gsScroller;
+    return s ? { x: s.scrollLeft, y: s.scrollTop } : { x: window.scrollX, y: window.scrollY };
+  };
+
+  const isText = (el) => !!el.textContent.trim() &&
+    [...el.querySelectorAll('*')].every((c) => /^(SPAN|EM|STRONG|B|I|BR|A|MARK|SMALL|SUP|SUB)$/.test(c.tagName)) &&
+    (!!el.closest('h1,h2,h3,h4,p,blockquote') || parseFloat(getComputedStyle(el).fontSize) >= 24);
+
+  const pageRect = (el) => {
+    const r = el.getBoundingClientRect();
+    const o = scrollOffset();
+    return { x: r.x + o.x, y: r.y + o.y, w: r.width, h: r.height };
+  };
+
+  function collect() {
+    for (const a of document.getAnimations()) {
+      if (seen.has(a)) continue;
+      seen.add(a);
+      const effect = a.effect;
+      if (off || !effect || !effect.target) continue;
+      const timing = effect.getTiming();
+      const keys = effect.getKeyframes();
+      if (!keys.length) continue;
+      const onClock = a.timeline === document.timeline;
+      const first = keys[0];
+      const last = keys[keys.length - 1];
+      const skip = ['offset', 'computedOffset', 'easing', 'composite'];
+      const props = [...new Set(keys.flatMap((k) => Object.keys(k)))]
+        .filter((k) => !skip.includes(k))
+        .map((k) => ({ prop: k, from: String(first[k] ?? ''), to: String(last[k] ?? '') }));
+      const kind = a.constructor.name === 'CSSAnimation' ? 'css-animation'
+        : a.constructor.name === 'CSSTransition' ? 'css-transition' : 'waapi';
+      const id = nextId++;
+      const item = {
+        id,
+        el: elementId(effect.target) + (effect.pseudoElement || ''),
+        kind,
+        name: a.animationName || a.transitionProperty || a.id || '',
+        selector: label(effect.target, effect.pseudoElement),
+        isText: isText(effect.target),
+        rect: pageRect(effect.target),
+        duration: onClock && typeof timing.duration === 'number' ? timing.duration : null,
+        delay: onClock ? timing.delay : null,
+        easing: first.easing && first.easing !== 'linear' ? first.easing : timing.easing,
+        iterations: timing.iterations === Infinity ? 'infinite' : timing.iterations,
+        scrollLinked: !onClock,
+        estimated: false,
+        props,
+      };
+      if (onClock) {
+        a.pause();
+        live.set(id, a);
+      }
+      queue.push(item);
+    }
+  }
+
+  const read = (el) => {
+    const cs = getComputedStyle(el);
+    const m = new DOMMatrixReadOnly(cs.transform === 'none' ? undefined : cs.transform);
+    return { opacity: +cs.opacity, x: m.m41, y: m.m42, scale: Math.hypot(m.a, m.b) };
+  };
+
+  const differs = (a, b) =>
+    Math.abs(a.opacity - b.opacity) > 0.01 || Math.abs(a.x - b.x) > 0.5 ||
+    Math.abs(a.y - b.y) > 0.5 || Math.abs(a.scale - b.scale) > 0.005;
+
+  function finalize(el, w, now, looping) {
+    watch.delete(el);
+    const s = w.samples;
+    const duration = w.lastChange - w.start;
+    if (duration < 80 || !s.some((p) => differs(p.v, s[0].v))) return;
+    jsDone.push({
+      id: nextId++,
+      el: String(elementId(el)),
+      kind: 'js',
+      name: '',
+      selector: label(el),
+      isText: isText(el),
+      rect: pageRect(el),
+      start: w.start,
+      end: looping ? now : w.lastChange,
+      duration,
+      looping,
+      samples: s.filter((p) => p.t <= w.lastChange + 20).map((p) => ({ t: p.t - w.start, ...p.v })),
+    });
+  }
+
+  function tick() {
+    const now = performance.now();
+    if (!off) {
+      collect();
+      for (const [el, w] of watch) {
+        if (!el.isConnected) { watch.delete(el); continue; }
+        const v = read(el);
+        if (differs(v, w.samples[w.samples.length - 1].v)) w.lastChange = now;
+        w.samples.push({ t: now, v });
+        if (now - w.lastChange > 200) finalize(el, w, now, false);
+        else if (now - w.start > 3500) { finalize(el, w, now, true); w.el = el; loops.add(el); }
+      }
+    }
+    requestAnimationFrame(tick);
+  }
+
+  const loops = new WeakSet(); // animasi JS tanpa akhir, tidak direkam ulang
+
+  new MutationObserver((records) => {
+    if (off) return;
+    for (const r of records) {
+      const el = r.target;
+      if (!(el instanceof Element) || loops.has(el) || el === document.documentElement || el === document.body) continue;
+      lastMutation = performance.now();
+      if (watch.has(el) || el.getAnimations().length) continue;
+      const now = performance.now();
+      watch.set(el, { start: now, lastChange: now, samples: [{ t: now, v: read(el) }] });
+    }
+  }).observe(document, { subtree: true, attributes: true, attributeFilter: ['style'] });
+
+  requestAnimationFrame(tick);
+
+  const endTime = (a) => a.effect.getComputedTiming().endTime;
+
+  window.__gs = {
+    state() {
+      collect();
+      const now = performance.now();
+      return {
+        now,
+        busy: watch.size > 0 || (lastMutation > 0 && now - lastMutation < 200),
+        queued: queue.length,
+        loading: [...document.images].some((i) => {
+          const r = i.getBoundingClientRect();
+          return !i.complete && r.bottom > 0 && r.top < innerHeight;
+        }),
+      };
+    },
+    takeCss: () => queue.splice(0),
+    // Kalau elemennya di luar layar, geser dulu agar bisa dipotret; kembalikan posisi lamanya.
+    reveal(id) {
+      const a = live.get(id);
+      if (!a || !a.effect || !a.effect.target) return null;
+      const el = a.effect.target;
+      const r = el.getBoundingClientRect();
+      if (r.top >= 0 && r.bottom <= innerHeight) return null;
+      const y = (window.__gsScroller || window).scrollTop ?? window.scrollY;
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      return y;
+    },
+    takeJs: () => jsDone.splice(0),
+    // Taruh satu animasi di posisi p (0..1); yang lain diselesaikan agar tidak menutupi.
+    seek(id, p) {
+      const target = live.get(id);
+      if (!target || !target.effect || !target.effect.target) return null;
+      for (const a of live.values()) {
+        if (!a.effect) continue;
+        const t = a.effect.getComputedTiming();
+        if (a.effect.target === target.effect.target) {
+          const dur = Number(t.duration) || 0;
+          a.currentTime = t.delay + Math.min(p * dur, Math.max(0, dur - 0.1));
+        } else {
+          a.currentTime = Number.isFinite(t.endTime) ? Math.max(0, t.endTime - 0.1) : 0;
+        }
+      }
+      const r = target.effect.target.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height };
+    },
+    release() {
+      for (const a of live.values()) {
+        try {
+          if (Number.isFinite(endTime(a))) a.finish(); else a.play();
+        } catch { /* animasi sudah dibatalkan halaman */ }
+      }
+      live.clear();
+    },
+    // Pass kedua: keadaan akhir untuk semua animasi.
+    freeze() {
+      off = true;
+      for (const a of document.getAnimations()) {
+        if (a.timeline !== document.timeline || !a.effect) continue;
+        try {
+          if (Number.isFinite(endTime(a))) a.finish(); else a.pause();
+        } catch { /* playbackRate 0 */ }
+      }
+    },
+    // Elemen menempel: header hanya di potongan pertama, footer hanya di potongan terakhir.
+    pinned(isFirst, isLast) {
+      for (const [el, prop, value, priority] of hidden.splice(0)) el.style.setProperty(prop, value, priority);
+      const hide = (el, prop, value) => {
+        hidden.push([el, prop, el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)]);
+        el.style.setProperty(prop, value, 'important');
+      };
+      for (const el of document.querySelectorAll('body *')) {
+        const cs = getComputedStyle(el);
+        if (cs.position === 'sticky') hide(el, 'position', 'static');
+        else if (cs.position === 'fixed') {
+          const r = el.getBoundingClientRect();
+          if (r.height >= innerHeight * 0.9) continue;
+          const atTop = r.top + r.height / 2 < innerHeight / 2;
+          if (atTop ? !isFirst : !isLast) hide(el, 'visibility', 'hidden');
+        }
+      }
+    },
+  };
+})();

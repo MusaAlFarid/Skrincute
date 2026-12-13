@@ -1,0 +1,414 @@
+const path = require('path');
+const { chromium } = require('playwright');
+const { PNG } = require('pngjs');
+const easing = require('./easing');
+const naming = require('./names');
+const scan = require('./page-scan');
+
+const MAX_IMAGE = 4096;    // batas gambar Figma per sisi
+const MAX_HEIGHT = 20000;  // tinggi halaman maksimum (px CSS)
+const MAX_ANIMATIONS = 40;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const b64 = (png) => PNG.sync.write(png).toString('base64');
+
+function crop(png, x, y, w, h) {
+  const x0 = Math.max(0, Math.floor(x));
+  const y0 = Math.max(0, Math.floor(y));
+  const x1 = Math.min(png.width, Math.ceil(x + w));
+  const y1 = Math.min(png.height, Math.ceil(y + h));
+  if (x1 - x0 < 2 || y1 - y0 < 2) return null;
+  const out = new PNG({ width: x1 - x0, height: y1 - y0 });
+  PNG.bitblt(png, out, x0, y0, out.width, out.height, 0, 0);
+  return out;
+}
+
+const frame = (label, png) => ({ label, data: b64(png), w: png.width, h: png.height });
+
+// Tunggu halaman diam. onShot dipanggil selama masih ada animasi JavaScript.
+async function settle(page, { onShot, max = 5000 } = {}) {
+  const until = Date.now() + max;
+  await sleep(120);
+  while (Date.now() < until) {
+    const s = await page.evaluate(() => window.__gs.state());
+    if (!s.busy && !s.loading) return;
+    if (onShot && s.busy) await onShot(s.now);
+    await sleep(60);
+  }
+}
+
+// Halaman yang scroll-nya ada di dalam sebuah container, bukan di window.
+const findScroller = () => {
+  const root = document.scrollingElement;
+  if (root.scrollHeight > innerHeight + 4) return null;
+  let best = null;
+  for (const el of document.querySelectorAll('body *')) {
+    if (el.scrollHeight <= el.clientHeight + 4 || !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) continue;
+    const area = el.clientWidth * el.clientHeight;
+    if (area > innerWidth * innerHeight * 0.4 && (!best || area > best.clientWidth * best.clientHeight)) best = el;
+  }
+  window.__gsScroller = best;
+  if (!best) return null;
+  const r = best.getBoundingClientRect();
+  return { x: r.x + best.clientLeft, y: r.y + best.clientTop, width: best.clientWidth, height: best.clientHeight };
+};
+
+const metrics = () => {
+  const s = window.__gsScroller;
+  const root = document.scrollingElement;
+  return s ? { y: s.scrollTop, total: s.scrollHeight } : { y: window.scrollY, total: Math.max(root.scrollHeight, innerHeight) };
+};
+
+const scrollTo = (y) => {
+  (window.__gsScroller || window).scrollTo({ top: y, left: 0, behavior: 'instant' });
+};
+
+async function record(page, view, scale, warnings, report) {
+  const found = [];
+
+  async function drainCss() {
+    const items = await page.evaluate(() => window.__gs.takeCss());
+    for (const item of items) {
+      item.frames = [];
+      if (!item.scrollLinked && item.duration && found.length < MAX_ANIMATIONS * 3) {
+        const steps = [['awal', 0], ['tengah', 0.5], ['akhir', 1]];
+        const back = await page.evaluate((id) => window.__gs.reveal(id), item.id);
+        const rects = [];
+        for (const [, p] of steps) rects.push(await page.evaluate(([id, q]) => window.__gs.seek(id, q), [item.id, p]));
+        const all = rects.filter(Boolean);
+        if (all.length) {
+          const x = Math.min(...all.map((r) => r.x)) - 8;
+          const y = Math.min(...all.map((r) => r.y)) - 8;
+          const w = Math.max(...all.map((r) => r.x + r.w)) + 8 - x;
+          const h = Math.max(...all.map((r) => r.y + r.h)) + 8 - y;
+          for (const [name, p] of steps) {
+            await page.evaluate(([id, q]) => window.__gs.seek(id, q), [item.id, p]);
+            const shot = crop(PNG.sync.read(await page.screenshot()), x * scale, y * scale, w * scale, h * scale);
+            if (shot) item.frames.push(frame(name, shot));
+          }
+        }
+        if (back !== null) await page.evaluate(scrollTo, back);
+      }
+      found.push(item);
+    }
+    if (items.length) await page.evaluate(() => window.__gs.release());
+  }
+
+  const shots = [];
+  const onShot = async (now) => {
+    if (shots.length < 40) shots.push({ t: now, buffer: await page.screenshot() });
+  };
+
+  async function drainJs() {
+    for (const item of await page.evaluate(() => window.__gs.takeJs())) {
+      const scrollY = (await page.evaluate(metrics)).y;
+      const { props, easing: curve } = easing.describe(item.samples, item.duration);
+      const frames = [];
+      const inside = shots.filter((s) => s.t >= item.start - 100 && s.t <= item.end + 400);
+      if (inside.length) {
+        const pick = (t) => inside.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
+        const steps = [['awal', item.start], ['tengah', (item.start + item.end) / 2], ['akhir', item.end + 200]];
+        for (const [name, t] of steps) {
+          const r = item.rect;
+          const shot = crop(PNG.sync.read(pick(t).buffer),
+            (r.x - 8) * scale, (r.y - scrollY + view.y - 8) * scale, (r.w + 16) * scale, (r.h + 16) * scale);
+          if (shot) frames.push(frame(name, shot));
+        }
+      }
+      found.push({
+        ...item,
+        samples: undefined,
+        duration: Math.round(item.duration / 10) * 10,
+        delay: null,
+        easing: curve,
+        iterations: item.looping ? 'infinite' : 1,
+        estimated: true,
+        props,
+        frames,
+      });
+    }
+  }
+
+  // Animasi yang jalan saat halaman dibuka.
+  await settle(page, { onShot, max: 3000 });
+  await drainCss();
+  await drainJs();
+  for (const item of found) item.trigger = 'saat halaman dibuka';
+
+  await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+  const step = Math.round(view.height * 0.5);
+  let last = -1;
+  for (let i = 0; i < Math.ceil(MAX_HEIGHT / step); i++) {
+    shots.length = 0;
+    const before = found.length;
+    await page.mouse.wheel(0, step); // wheel asli: tembus smooth scroll
+    await sleep(30);
+    await drainCss();
+    await settle(page, { onShot });
+    await drainCss();
+    await drainJs();
+    const { y, total } = await page.evaluate(metrics);
+    report(y / Math.max(1, Math.min(total, MAX_HEIGHT) - view.height), 'Merekam animasi');
+    for (const item of found.slice(before)) item.trigger = `saat scroll (≈ ${Math.round(y)} px)`;
+    if (Math.abs(y - last) < 2) break;
+    last = y;
+  }
+  if (found.length > MAX_ANIMATIONS * 3) warnings.push('Animasi sangat banyak; sebagian tidak dipotret.');
+  return found;
+}
+
+const show = (png) => frame('', png);
+
+// Efek yang mengikuti scroll: potret beberapa posisi, dijejerkan horizontal.
+async function recordEffects(page, view, report) {
+  const effects = await page.evaluate(scan.findEffects);
+  const results = [];
+  for (const [index, fx] of effects.entries()) {
+    report(index / effects.length, 'Merekam efek scroll');
+    const frames = [];
+    const probes = [];
+    if (fx.type === 'swipe') {
+      const el = page.locator(`[data-gs-fx="${fx.i}"]`);
+      await el.evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      for (const [label, p] of [['awal', 0], ['tengah', 0.5], ['akhir', 1]]) {
+        await el.evaluate((node, q) => node.scrollTo({ left: (node.scrollWidth - node.clientWidth) * q, behavior: 'instant' }), p);
+        await sleep(300);
+        await page.evaluate(() => window.__gs.freeze());
+        frames.push({ ...show(PNG.sync.read(await el.screenshot())), label });
+      }
+      await el.evaluate((node) => node.scrollTo({ left: 0, behavior: 'instant' }));
+    } else {
+      const length = fx.height - view.height;
+      if (length <= 0) continue;
+      for (const p of [0, 1 / 3, 2 / 3, 1]) {
+        await page.evaluate(scrollTo, fx.top + length * p);
+        await sleep(500);
+        await page.evaluate(() => window.__gs.freeze());
+        probes.push(await page.evaluate(scan.probeEffect, fx.i));
+        frames.push({ ...show(PNG.sync.read(await page.screenshot())), label: Math.round(p * 100) + '%' });
+      }
+    }
+    const varies = (key, min) => probes.length && probes[0].some((first, k) => {
+      const values = probes.map((probe) => probe[k] && probe[k][key]).filter((v) => v !== undefined);
+      return first.w > 0 && Math.max(...values) - Math.min(...values) > min;
+    });
+    let title = 'Scroll stack card';
+    if (fx.type === 'swipe') title = 'Horizontal scroll (geser)';
+    else if (varies('x', view.width * 0.2)) title = 'Horizontal scroll';
+    else if (fx.type === 'pin') {
+      // Sidebar yang sekadar menempel bukan animasi.
+      if (!varies('x', 8) && !varies('o', 0.2) && !varies('w', 8) && !varies('y', view.height * 0.3)) continue;
+      title = 'Pinned scroll';
+    }
+    results.push({
+      fx, title, kind: 'scroll', frames, count: 1, delays: [], props: [], estimated: false,
+      selector: '', trigger: fx.type === 'swipe' ? 'digeser ke samping' : 'mengikuti scroll',
+      duration: null, easing: '—', iterations: 1,
+      rect: { x: 0, y: fx.top, w: view.width, h: Math.min(fx.height, view.height) },
+    });
+  }
+  return results;
+}
+
+// Tab dan slider: klik satu per satu, hasilnya dijejerkan horizontal.
+async function recordTabs(page, view, report) {
+  const groups = await page.evaluate(scan.findTabs);
+  const results = [];
+  for (const [index, g] of groups.entries()) {
+    report(index / groups.length, 'Merekam tab');
+    const frames = [];
+    let timing = null;
+    for (const [k, label] of g.labels.entries()) {
+      const button = page.locator(`[data-gs-tab="${g.i}-${k}"]`);
+      const clip = await page.locator(`[data-gs-tabs="${g.i}"]`).evaluate((box) => {
+        box.scrollIntoView({ block: 'start', behavior: 'instant' });
+        const r = box.getBoundingClientRect();
+        const y = Math.max(0, r.top);
+        return { x: Math.max(0, r.left), y, width: Math.min(r.width, innerWidth), height: Math.min(r.bottom, innerHeight) - y };
+      });
+      await button.evaluate((el) => el.click());
+      await sleep(80);
+      timing ||= await page.evaluate(() => {
+        const a = document.getAnimations().find((x) => x.effect && Number(x.effect.getTiming().duration) > 0);
+        if (!a) return null;
+        const t = a.effect.getTiming();
+        const first = a.effect.getKeyframes()[0];
+        return { duration: Number(t.duration), easing: first && first.easing !== 'linear' ? first.easing : t.easing };
+      });
+      await sleep(700);
+      await page.evaluate(() => window.__gs.freeze());
+      if (clip.width > 1 && clip.height > 1) frames.push({ ...show(PNG.sync.read(await page.screenshot({ clip }))), label });
+    }
+    if (frames.length < 2) continue;
+    results.push({
+      title: g.type === 'tabs' ? 'Tab switch' : 'Slider / carousel', kind: 'tabs', frames, count: 1, delays: [], props: [],
+      estimated: false, selector: '', trigger: 'klik', duration: timing && timing.duration,
+      easing: timing ? timing.easing : '—', iterations: 1, rect: { x: g.x, y: g.y, w: g.w, h: g.h },
+    });
+  }
+  return results;
+}
+
+const sectionAt = (sections, y) => sections.reduce((found, s) => (s.y <= y ? s.n : found), sections.length ? sections[0].n : 0);
+
+// Animasi yang sama (mis. 6 kartu muncul bergiliran) dijadikan satu kartu.
+function group(found) {
+  // Beberapa properti pada satu elemen (mis. opacity + transform) = satu animasi.
+  const merged = new Map();
+  for (const a of found) {
+    const key = JSON.stringify([a.el, a.kind, a.kind === 'css-transition' ? '' : a.name, a.duration, a.delay, a.easing, a.trigger]);
+    const m = merged.get(key);
+    if (!m) merged.set(key, { ...a, props: [...a.props] });
+    else m.props.push(...a.props.filter((p) => !m.props.some((q) => q.prop === p.prop)));
+  }
+  const map = new Map();
+  for (const a of merged.values()) {
+    if (a.kind === 'css-transition') a.name = a.props.map((p) => p.prop).sort().join(' + ');
+    const key = JSON.stringify([a.section, a.isText, a.kind, a.name, a.duration, a.easing, a.iterations, a.props.map((p) => p.prop).sort()]);
+    const g = map.get(key);
+    if (g) {
+      if (!g.frames.length) g.frames = a.frames;
+      if (g.elements.has(a.el)) continue; // elemen yang sama beranimasi lagi (mis. keluar layar)
+      g.elements.add(a.el);
+      if (a.delay != null) g.delays.push(a.delay);
+    } else {
+      map.set(key, { ...a, elements: new Set([a.el]), delays: a.delay != null ? [a.delay] : [] });
+    }
+  }
+  return [...map.values()]
+    .sort((a, b) => a.rect.y - b.rect.y)
+    .slice(0, MAX_ANIMATIONS)
+    .map((g) => ({
+      section: g.section,
+      isText: g.isText,
+      kind: g.kind,
+      name: g.name,
+      selector: g.selector,
+      count: g.elements.size,
+      rect: g.rect,
+      trigger: g.scrollLinked ? 'terikat posisi scroll' : g.trigger,
+      duration: g.duration,
+      delays: [...new Set(g.delays)].sort((a, b) => a - b),
+      easing: g.easing,
+      iterations: g.iterations,
+      estimated: g.estimated,
+      props: g.props,
+      frames: g.frames,
+    }))
+    .map((g) => ({ ...g, title: naming.name(g) }));
+}
+
+// Potret per layar lalu sambung menjadi irisan setinggi maksimal 4096 px.
+async function shoot(page, view, inner, scale, warnings, report) {
+  await page.evaluate(() => window.__gs.freeze());
+  const rows = [];
+  let done = 0;
+  for (let target = 0; ; target += view.height) {
+    await page.evaluate(scrollTo, target);
+    await settle(page, { max: 2500 });
+    await page.evaluate(() => window.__gs.freeze());
+    let { y, total } = await page.evaluate(metrics);
+    if (total > MAX_HEIGHT) {
+      total = MAX_HEIGHT;
+      if (!warnings.some((w) => w.startsWith('Halaman dipotong'))) warnings.push(`Halaman dipotong di ${MAX_HEIGHT} px.`);
+    }
+    const isLast = y + view.height >= total - 1;
+    await page.evaluate(([a, b]) => window.__gs.pinned(a, b), [target === 0, isLast]);
+    await sleep(80);
+    const png = PNG.sync.read(await page.screenshot(inner ? { clip: view } : {}));
+    const from = Math.max(0, Math.round((done - y) * scale));
+    const to = Math.min(png.height, Math.round((total - y) * scale));
+    if (to <= from) break;
+    rows.push(png.data.subarray(from * png.width * 4, to * png.width * 4));
+    done = y + to / scale;
+    report(done / total, 'Memotret halaman');
+    if (isLast || done >= total) break;
+  }
+  const data = Buffer.concat(rows);
+  const width = Math.round(view.width * scale);
+  const height = data.length / (width * 4);
+  const slices = [];
+  for (let top = 0; top < height; top += MAX_IMAGE) {
+    const h = Math.min(MAX_IMAGE, height - top);
+    const png = new PNG({ width, height: h });
+    data.copy(png.data, 0, top * width * 4, (top + h) * width * 4);
+    slices.push({ y: top / scale, h: h / scale, data: b64(png) });
+  }
+  return { slices, height: height / scale };
+}
+
+async function capture({ url, width = 1440, scale = 1, animations = true }, { proxy, onProgress = () => {} } = {}) {
+  // Persentase tidak pernah mundur, walau tinggi halaman bertambah saat lazy load.
+  let percent = 0;
+  const report = (value, text) => {
+    percent = Math.max(percent, Math.round(value));
+    onProgress(percent, text);
+  };
+  const range = (from, to) => (ratio, text) => report(from + (to - from) * Math.min(1, ratio), text);
+  report(2, 'Menyalakan browser');
+  scale = scale === 2 ? 2 : 1;
+  width = Math.min(Math.max(Math.round(width) || 1440, 320), MAX_IMAGE / scale);
+  const height = width < 600 ? 844 : 900;
+  const browser = await chromium.launch(proxy ? { proxy: { server: proxy, bypass: '<-loopback>' } } : {});
+  try {
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale });
+    await context.addInitScript({ path: path.join(__dirname, 'recorder.js') });
+    const page = await context.newPage();
+    report(6, 'Membuka halaman');
+    const response = await page.goto(url, { waitUntil: 'load', timeout: 30000 });
+    if (response && response.status() >= 400) throw new Error(`Halaman membalas status ${response.status()}`);
+    await page.addStyleTag({ content: '::-webkit-scrollbar{display:none} html{scroll-behavior:auto!important}' }).catch(() => {});
+    const warnings = [];
+    const inner = await page.evaluate(findScroller);
+    const view = inner || { x: 0, y: 0, width, height };
+    if (inner) warnings.push('Halaman memakai scroll di dalam container; hanya isi container yang dipotret.');
+    report(12, animations ? 'Merekam animasi' : 'Memotret halaman');
+    let found = animations ? await record(page, view, scale, warnings, range(12, 55)) : [];
+    const effects = animations && !inner ? await recordEffects(page, view, range(55, 65)) : [];
+    // Gerak di dalam efek scroll sudah diwakili kartu efeknya.
+    found = found.filter((a) => a.kind !== 'js' ||
+      !effects.some((e) => e.fx.type !== 'swipe' && a.rect.y >= e.fx.top && a.rect.y < e.fx.top + e.fx.height));
+    const collapsed = [];
+    for (const e of effects) {
+      if (e.title === 'Horizontal scroll') collapsed.push(await page.evaluate(scan.collapse, e.fx.i));
+    }
+    const image = await shoot(page, view, !!inner, scale, warnings, range(animations ? 65 : 12, 88));
+
+    await page.evaluate(scrollTo, 0);
+    const sections = inner ? [] : (await page.evaluate(scan.findSections)).filter((s) => s.y < image.height);
+    const tabs = animations && !inner ? await recordTabs(page, view, range(88, 95)) : [];
+
+    // Posisi yang diukur sebelum section dipendekkan digeser mengikuti hasil screenshot.
+    const shift = (y) => collapsed.reduce((value, c) => {
+      if (y <= c.top + c.height) return value;
+      return value - Math.min(c.removed, y - c.top - c.height);
+    }, y);
+    const moved = (a) => {
+      const rect = { ...a.rect, y: shift(a.rect.y) };
+      return { ...a, rect, section: sectionAt(sections, rect.y + Math.min(rect.h, view.height) / 2) };
+    };
+    // Posisi tab diukur setelah dipendekkan, jadi tidak digeser lagi.
+    const all = [
+      ...group(found.map(moved)),
+      ...effects.map(({ fx, ...e }) => moved(e)),
+      ...tabs.map((t) => ({ ...t, section: sectionAt(sections, t.rect.y + Math.min(t.rect.h, view.height) / 2) })),
+    ].sort((a, b) => a.section - b.section || a.rect.y - b.rect.y)
+      .map((a, i) => ({ ...a, n: i + 1 }));
+    report(96, 'Mengirim hasil');
+    return {
+      title: await page.title(),
+      url: page.url(),
+      width: view.width,
+      height: image.height,
+      scale,
+      slices: image.slices,
+      sections,
+      animations: all,
+      warnings,
+    };
+  } finally {
+    await browser.close();
+  }
+}
+
+module.exports = { capture };

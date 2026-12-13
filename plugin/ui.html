@@ -1,0 +1,133 @@
+<style>
+  body { font: 12px Inter, system-ui, sans-serif; margin: 16px; color: #1a1a1f; }
+  label { display: block; margin: 0 0 4px; color: #6b6b78; }
+  input, select { box-sizing: border-box; width: 100%; margin: 0 0 12px; padding: 7px 8px; border: 1px solid #d8d8de; border-radius: 6px; font: inherit; }
+  input[type=checkbox] { width: auto; margin: 0 6px 0 0; }
+  .row { display: flex; gap: 8px; }
+  .row > div { flex: 1; }
+  .check { color: #1a1a1f; margin-bottom: 12px; }
+  button { width: 100%; padding: 9px; border: 0; border-radius: 6px; background: #ff4a1c; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { margin-top: 10px; color: #6b6b78; }
+  #status.error { color: #c0241a; }
+  #progress { margin-top: 12px; }
+  #progress[hidden] { display: none; }
+  #track { height: 8px; border-radius: 4px; background: #ececf0; overflow: hidden; }
+  #bar { height: 100%; width: 0; border-radius: 4px; transition: width .4s ease;
+    background: #ff4a1c repeating-linear-gradient(45deg, transparent 0 8px, rgba(255,255,255,.3) 8px 16px);
+    background-size: 22.6px 22.6px; animation: stripes .7s linear infinite; }
+  @keyframes stripes { to { background-position: 22.6px 0; } }
+  #info { display: flex; justify-content: space-between; margin-top: 6px; color: #6b6b78; }
+  #percent { font-weight: 700; color: #1a1a1f; }
+</style>
+<form id="form">
+  <label for="url">Alamat halaman</label>
+  <input id="url" type="url" placeholder="https://contoh.com" required>
+  <div class="row">
+    <div><label for="width">Lebar</label>
+      <select id="width"><option value="1440">Desktop 1440</option><option value="1280">Laptop 1280</option><option value="390">Mobile 390</option></select></div>
+    <div><label for="scale">Ketajaman</label>
+      <select id="scale"><option value="1">1×</option><option value="2">2×</option></select></div>
+  </div>
+  <label class="check"><input id="animations" type="checkbox" checked>Sertakan breakdown animasi</label>
+  <label for="server">Alamat server</label>
+  <input id="server" type="url" value="http://localhost:8787" required>
+  <label for="key">Kunci API (kosongkan untuk server lokal)</label>
+  <input id="key" type="password" autocomplete="off">
+  <button id="go">Potret</button>
+  <div id="progress" hidden>
+    <div id="track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div id="bar"></div></div>
+    <div id="info"><span id="percent">0%</span><span id="eta"></span></div>
+  </div>
+  <div id="status" aria-live="polite"></div>
+</form>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const post = (message) => parent.postMessage({ pluginMessage: message }, '*');
+  const status = (text, error) => {
+    $('status').textContent = text;
+    $('status').className = error ? 'error' : '';
+  };
+
+  let started = 0;
+  const progress = (value) => {
+    $('progress').hidden = value === null;
+    if (value === null) return;
+    $('bar').style.width = value + '%';
+    $('percent').textContent = value + '%';
+    $('track').setAttribute('aria-valuenow', value);
+    // Perkiraan sisa waktu dari kecepatan sejauh ini; baru ditampilkan setelah cukup data.
+    const seconds = (Date.now() - started) / 1000;
+    const left = Math.ceil(seconds * (100 - value) / value);
+    $('eta').textContent = value === 100 ? `selesai dalam ${Math.round(seconds)} detik`
+      : value < 20 || value >= 96 ? '' : left >= 90 ? `± ${Math.round(left / 60)} menit lagi` : `± ${left} detik lagi`;
+  };
+
+  // Baca balasan server baris per baris.
+  async function readResult(response) {
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      buffer += value || '';
+      const lines = buffer.split('\n');
+      buffer = done ? '' : lines.pop();
+      for (const raw of lines) {
+        if (!raw) continue;
+        const m = JSON.parse(raw);
+        if (m.error) throw new Error(m.error);
+        if (m.slices) return m; // server versi lama
+        if (m.result) return m.result;
+        progress(m.progress);
+        status(m.text + '…');
+      }
+      if (done) throw new Error('Sambungan ke server terputus sebelum selesai.');
+    }
+  }
+
+  onmessage = (event) => {
+    const m = event.data.pluginMessage;
+    if (!m) return;
+    if (m.type === 'settings') {
+      for (const [id, value] of Object.entries(m.settings)) $(id).value = value;
+    } else {
+      progress(m.type === 'error' ? null : 100);
+      status(m.text, m.type === 'error');
+      $('go').disabled = false;
+    }
+  };
+
+  $('form').onsubmit = async (event) => {
+    event.preventDefault();
+    const settings = {};
+    for (const id of ['width', 'scale', 'server', 'key']) settings[id] = $(id).value;
+    post({ type: 'settings', settings });
+    $('go').disabled = true;
+    started = Date.now();
+    progress(1);
+    status('Menghubungi server…');
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if ($('key').value) headers.Authorization = 'Bearer ' + $('key').value;
+      const response = await fetch($('server').value.replace(/\/+$/, '') + '/capture', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          url: $('url').value,
+          width: Number($('width').value),
+          scale: Number($('scale').value),
+          animations: $('animations').checked,
+        }),
+      });
+      if (!response.ok) throw new Error((await response.json()).error);
+      const data = await readResult(response);
+      progress(98);
+      status('Menyusun di Figma…');
+      post({ type: 'build', data });
+    } catch (error) {
+      progress(null);
+      status(error instanceof TypeError ? 'Server tidak bisa dihubungi. Apakah sudah dijalankan?' : error.message, true);
+      $('go').disabled = false;
+    }
+  };
+</script>

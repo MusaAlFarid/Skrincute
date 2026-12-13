@@ -1,0 +1,13 @@
+{
+  "name": "gerakshot-server",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/run.js"
+  },
+  "dependencies": {
+    "playwright": "1.55.0",
+    "pngjs": "7.0.0"
+  }
+}

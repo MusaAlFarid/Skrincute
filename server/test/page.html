@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Halaman uji</title>
+<style>
+  body { margin: 0; font-family: sans-serif; }
+  header { position: fixed; top: 0; left: 0; right: 0; height: 60px; background: rgb(0, 0, 255); }
+  section { height: 800px; padding: 100px 40px; box-sizing: border-box; }
+  .box { width: 300px; height: 150px; background: rgb(255, 0, 0); }
+  #fade { animation: fadeUp 600ms ease-out both; }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: none; } }
+  .reveal { opacity: 0; transform: translateY(60px); transition: opacity 800ms ease-in-out, transform 800ms ease-in-out; margin-bottom: 10px; }
+  .reveal.on { opacity: 1; transform: none; }
+  #js { background: rgb(0, 160, 0); opacity: 0; }
+</style>
+<header></header>
+<section><div class="box" id="fade">CSS animation</div></section>
+<section style="background:#eee"></section>
+<section><div class="box reveal">transition</div></section>
+<section><div class="box" id="js">JavaScript</div></section>
+<section style="background:rgb(250, 200, 0)">akhir</section>
+<section id="stack" style="height:auto;padding:0">
+  <div class="card" style="background:#933">Kartu 1</div>
+  <div class="card" style="background:#393">Kartu 2</div>
+  <div class="card" style="background:#339">Kartu 3</div>
+</section>
+<section id="gallery" style="height:2700px;padding:0"><div id="pin"><div id="rail"><b>A</b><b>B</b><b>C</b></div></div></section>
+<section id="features"><h2>Fitur utama</h2>
+  <div class="tabs">
+    <div role="tablist"><button role="tab">Desain</button><button role="tab">Kode</button></div>
+    <div class="panel">Isi desain</div>
+  </div>
+</section>
+<section id="quote"><h2><span class="word">Halo</span> <span class="word">dunia</span> <span class="word">desain</span></h2></section>
+<style>
+  .card { position: sticky; top: 80px; height: 600px; margin-bottom: 40px; color: white; font-size: 40px; }
+  #pin { position: sticky; top: 0; height: 900px; overflow: hidden; }
+  #rail { display: flex; width: 3600px; height: 900px; }
+  #rail b { width: 1200px; font-size: 200px; background: #cde; border: 20px solid #456; box-sizing: border-box; }
+  .panel { height: 200px; background: #ddd; transition: background 300ms ease; }
+  .word { display: inline-block; opacity: 0; transform: translateY(30px); transition: all 500ms ease-out; }
+  .word.on { opacity: 1; transform: none; }
+  .word:nth-child(2) { transition-delay: 100ms; } .word:nth-child(3) { transition-delay: 200ms; }
+</style>
+<script>
+  const gallery = document.getElementById('gallery');
+  addEventListener('scroll', () => {
+    const p = Math.min(1, Math.max(0, (scrollY - gallery.offsetTop) / (gallery.offsetHeight - innerHeight)));
+    document.getElementById('rail').style.transform = `translateX(${-2400 * p}px)`;
+  });
+  document.querySelectorAll('[role=tab]').forEach((tab, i) => tab.onclick = () => {
+    const panel = document.querySelector('.panel');
+    panel.textContent = 'Isi ' + tab.textContent.toLowerCase();
+    panel.style.background = i ? '#fc9' : '#ddd';
+  });
+  new IntersectionObserver(([e]) => {
+    if (e.isIntersecting) document.querySelectorAll('.word').forEach((w) => w.classList.add('on'));
+  }).observe(document.getElementById('quote'));
+
+  const seen = (el, run) => new IntersectionObserver(([e], o) => {
+    if (e.isIntersecting) { o.disconnect(); run(); }
+  }, { threshold: 0.5 }).observe(el);
+
+  const reveal = document.querySelector('.reveal');
+  // Tersembunyi lagi saat keluar layar: kasus yang membuat screenshot biasa bolong.
+  new IntersectionObserver(([e]) => reveal.classList.toggle('on', e.isIntersecting)).observe(reveal.parentElement);
+
+  const js = document.getElementById('js');
+  seen(js, () => {
+    const start = performance.now();
+    const step = (now) => {
+      const p = Math.min(1, (now - start) / 700);
+      js.style.opacity = p;
+      js.style.transform = `translateX(${200 * p}px)`;
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+</script>

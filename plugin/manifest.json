@@ -1,0 +1,14 @@
+{
+  "name": "GerakShot",
+  "id": "gerakshot-dev",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": ["*"],
+    "reasoning": "Alamat server screenshot diisi sendiri oleh pengguna.",
+    "devAllowedDomains": ["http://localhost:8787"]
+  }
+}
