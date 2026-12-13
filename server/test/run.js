@@ -6,6 +6,7 @@ const vm = require('vm');
 const { PNG } = require('pngjs');
 const { capture } = require('../capture');
 const { startProxy } = require('../proxy');
+const naming = require('../names');
 
 // Tiruan API Figma, cukup untuk menjalankan plugin/code.js.
 function fakeFigma() {
@@ -37,7 +38,33 @@ function fakeFigma() {
   return figma;
 }
 
+function testNames() {
+  const base = { props: [], delays: [], count: 1, iterations: 1, easing: 'ease' };
+  const p = (prop, ...values) => ({ prop, from: values[0], to: values[values.length - 1], values });
+  const cases = [
+    ['Fade up', { props: [p('opacity', '0', '1'), p('transform', 'translateY(40px)', 'none')] }],
+    ['Blur in', { props: [p('filter', 'blur(12px)', 'blur(0px)'), p('opacity', '0', '1')] }],
+    ['Pop in', { easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)', props: [p('transform', 'scale(0.8)', 'none'), p('opacity', '0', '1')] }],
+    ['Flip in', { props: [p('transform', 'rotateY(90deg)', 'none'), p('opacity', '0', '1')] }],
+    ['Mask / wipe reveal', { props: [p('clipPath', 'inset(0 100% 0 0)', 'inset(0 0 0 0)')] }],
+    ['Float', { iterations: 'infinite', props: [p('transform', 'translateY(0px)', 'translateY(-12px)', 'translateY(0px)')] }],
+    ['Shake', { props: [p('transform', 'translateX(0px)', 'translateX(-8px)', 'translateX(8px)', 'translateX(0px)')] }],
+    ['Bounce', { iterations: 'infinite', props: [p('transform', 'translateY(0px)', 'translateY(-60px)', 'translateY(0px)')] }],
+    ['Pulse', { iterations: 'infinite', props: [p('transform', 'scale(1)', 'scale(1.1)', 'scale(1)')] }],
+    ['Spin', { iterations: 'infinite', props: [p('transform', 'rotate(0deg)', 'rotate(360deg)')] }],
+    ['Marquee', { iterations: 'infinite', props: [p('transform', 'none', 'translateX(-50%)')] }],
+    ['Shimmer / skeleton', { iterations: 'infinite', props: [p('backgroundPosition', '-200% 0', '200% 0')] }],
+    ['Line draw (SVG)', { props: [p('strokeDashoffset', '300', '0')] }],
+    ['Typewriter', { easing: 'steps(20, end)', props: [p('width', '0px', '300px')] }],
+    ['Accordion / expand', { props: [p('height', '0px', '200px')] }],
+    ['Text mask reveal by letter', { isText: true, textLength: 1, clipped: true, count: 8, props: [p('transform', 'translateY(100%)', 'none')] }],
+    ['Parallax', { scrollLinked: true, props: [p('transform', 'translateY(0px)', 'translateY(-200px)')] }],
+  ];
+  for (const [wanted, a] of cases) assert.strictEqual(naming.name({ ...base, ...a }), wanted);
+}
+
 async function main() {
+  testNames();
   const html = fs.readFileSync(path.join(__dirname, 'page.html'));
   const server = http.createServer((req, res) => res.writeHead(200, { 'Content-Type': 'text/html' }).end(html));
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
@@ -63,12 +90,13 @@ async function main() {
   console.log(data.animations.map((a) => `${a.n}. [s${a.section}] ${a.title} (${a.kind}, ${a.frames.length} frame, ${a.count}x)`).join('\n'));
   // 5 layar awal + stack 1920 + galeri horizontal (dipendekkan 2700 → 900) + 2 section.
   assert.strictEqual(data.height, 4000 + 1920 + 900 + 800 + 800, 'tinggi halaman');
+  assert(!JSON.stringify(data.animations).includes('undefined'), 'no undefined');
   const titles = data.animations.map((a) => a.title);
   for (const wanted of ['Fade up', 'Scroll stack card', 'Horizontal scroll', 'Tab switch', 'Text reveal'])
-    assert(titles.includes(wanted), 'tidak ada: ' + wanted);
+    assert(titles.some((title) => title.startsWith(wanted)), 'tidak ada: ' + wanted);
   assert.strictEqual(data.animations.find((a) => a.title === 'Tab switch').frames.length, 2);
-  assert.strictEqual(data.animations.find((a) => a.title === 'Text reveal').frames.length, 3, 'frame text reveal');
-  const at = (title) => data.sections.find((s) => s.n === data.animations.find((a) => a.title === title).section).name;
+  assert.strictEqual(data.animations.find((a) => a.title.startsWith('Text reveal')).frames.length, 3, 'frame text reveal');
+  const at = (title) => data.sections.find((s) => s.n === data.animations.find((a) => a.title.startsWith(title)).section).name;
   assert(at('Horizontal scroll').startsWith('Gallery'), 'section horizontal');
   assert(at('Tab switch').includes('Fitur utama'), 'section tab');
   assert(at('Text reveal').includes('Halo'), 'section text reveal');

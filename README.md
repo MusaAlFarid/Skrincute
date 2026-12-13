@@ -1,32 +1,32 @@
 # Skrincute
 
-Plugin Figma untuk memotret halaman web secara penuh, lengkap dengan breakdown animasinya. Hasilnya langsung jadi layer di Figma.
+A Figma plugin that captures a whole web page and lays out a breakdown of its animations next to the screenshot, as editable layers.
 
-## Pakai di komputer sendiri
+## Use it on your own computer
 
-1. Pasang [Node.js](https://nodejs.org) 20 atau lebih baru.
-2. Klik dua kali `jalankan-server.bat`. Pertama kali akan mengunduh Chromium, jadi agak lama. Biarkan jendelanya terbuka.
-3. Buka Figma **desktop** → menu Plugins → Development → **Import plugin from manifest…** → pilih `plugin/manifest.json`.
-4. Jalankan plugin GerakShot, tempel alamat halaman, klik **Potret**.
+1. Install [Node.js](https://nodejs.org) 20 or newer.
+2. Double-click `run-server.bat`. The first run downloads Chromium, so it takes a while. Keep the window open.
+3. In the Figma **desktop** app: Figma menu → Plugins → Development → **Import plugin from manifest…** → choose `plugin/manifest.json`.
+4. Run Skrincute, paste a page URL and click **Capture page**.
 
-## Isi hasil
+## What you get
 
-- Nama tiap section di kiri screenshot (dari judul atau kelas elemennya).
-- Screenshot dengan penanda bernomor.
-- Breakdown animasi, dikelompokkan per section. Tiap kartu punya nama (Fade up, Text reveal, Scroll stack card, Horizontal scroll, Tab switch, Marquee, dan lain-lain), frame, pemicu, durasi, delay, easing, dan properti yang berubah.
-- Tab, slider, dan efek scroll ditampilkan berjejer horizontal, satu gambar per keadaan.
-- Animasi CSS dibaca persis. Animasi JavaScript diberi tanda ≈ karena angkanya perkiraan.
+- Section names to the left of the screenshot (from each section's heading or class name).
+- The screenshot, with numbered markers.
+- An animation breakdown grouped by section. Each card has a name (Fade up, Blur in, Pop in, Flip in, Mask reveal, Text reveal by letter/word, Typewriter, Parallax, Marquee, Float, Shake, Spin, Shimmer, Line draw, Accordion, Scroll stack card, Horizontal scroll, Tab switch and more), frames, trigger, duration, delay, easing and the properties that change.
+- Tabs, sliders and scroll effects are laid out horizontally, one image per state.
+- CSS animations are read exactly. JavaScript animations are marked ≈ because their numbers are estimates.
 
-Nama animasi dan section ditebak secara otomatis, jadi cek lagi dan ubah teksnya kalau perlu.
+Animation and section names are guessed automatically, so check them and edit the text where needed.
 
-## Batasan
+## Limits
 
-- Halaman yang butuh login tidak bisa dipotret (server membuka halaman sebagai pengunjung baru).
-- Sebagian situs menolak browser otomatis.
-- Animasi hover belum direkam. Klik hanya untuk tab dan slider yang umum (ARIA tab, Webflow, Swiper). Canvas, WebGL, dan video hanya tampil sebagai gambar.
-- Tinggi halaman maksimum 20.000 px. Maksimal 40 jenis animasi.
-- Alamat jaringan internal (localhost, 192.168.x.x, dll.) sengaja diblokir.
+- Pages behind a login can't be captured (the server opens pages as a new visitor).
+- Some sites block automated browsers.
+- Hover animations aren't recorded. Clicks are only recorded for common tabs and sliders (ARIA tabs, Webflow, Swiper). Canvas, WebGL and video appear as images only.
+- Maximum page height is 20,000 px, and at most 40 kinds of animation.
+- Internal network addresses (localhost, 192.168.x.x and so on) are blocked on purpose.
 
-## Nanti: online
+## Later: online
 
-`server/Dockerfile` siap dipakai di hosting container. Wajib isi variabel `API_KEY`, lalu isi alamat dan kunci yang sama di plugin. Pasang di belakang HTTPS.
+`server/Dockerfile` is ready for a container host. Set the `API_KEY` variable, then enter the same address and key in the plugin. Put it behind HTTPS.

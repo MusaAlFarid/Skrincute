@@ -1,69 +1,254 @@
 <style>
-  body { font: 12px Inter, system-ui, sans-serif; margin: 16px; color: #1a1a1f; }
-  label { display: block; margin: 0 0 4px; color: #6b6b78; }
-  input, select { box-sizing: border-box; width: 100%; margin: 0 0 12px; padding: 7px 8px; border: 1px solid #d8d8de; border-radius: 6px; font: inherit; }
-  input[type=checkbox] { width: auto; margin: 0 6px 0 0; }
-  .row { display: flex; gap: 8px; }
-  .row > div { flex: 1; }
-  .check { color: #1a1a1f; margin-bottom: 12px; }
-  button { width: 100%; padding: 9px; border: 0; border-radius: 6px; background: #ff4a1c; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-  button:disabled { opacity: .5; cursor: default; }
-  #status { margin-top: 10px; color: #6b6b78; }
-  #status.error { color: #c0241a; }
-  #progress { margin-top: 12px; }
-  #progress[hidden] { display: none; }
-  #track { height: 8px; border-radius: 4px; background: #ececf0; overflow: hidden; }
-  #bar { height: 100%; width: 0; border-radius: 4px; transition: width .4s ease;
-    background: #ff4a1c repeating-linear-gradient(45deg, transparent 0 8px, rgba(255,255,255,.3) 8px 16px);
-    background-size: 22.6px 22.6px; animation: stripes .7s linear infinite; }
-  @keyframes stripes { to { background-position: 22.6px 0; } }
-  #info { display: flex; justify-content: space-between; margin-top: 6px; color: #6b6b78; }
-  #percent { font-weight: 700; color: #1a1a1f; }
+  :root {
+    --bg: var(--figma-color-bg, #fff);
+    --bg-2: var(--figma-color-bg-secondary, #f5f5f5);
+    --text: var(--figma-color-text, #1a1a1a);
+    --text-2: var(--figma-color-text-secondary, #666);
+    --border: var(--figma-color-border, #e6e6e6);
+    --brand: var(--figma-color-bg-brand, #0d99ff);
+    --brand-hover: var(--figma-color-bg-brand-hover, #007be5);
+    --on-brand: var(--figma-color-text-onbrand, #fff);
+    --focus: var(--figma-color-border-selected, #0d99ff);
+    --danger: var(--figma-color-text-danger, #dc3412);
+    --danger-bg: var(--figma-color-bg-danger-secondary, #ffe2e0);
+    --success: var(--figma-color-text-success, #14ae5c);
+    --warning-bg: var(--figma-color-bg-warning-secondary, #fff1c2);
+    --space: 8px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 Inter, system-ui, sans-serif; }
+  form { display: flex; flex-direction: column; min-height: 100vh; }
+  main { flex: 1; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+  header h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  header p { margin: 2px 0 0; color: var(--text-2); font-size: 12px; }
+
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .label { font-weight: 500; font-size: 12px; }
+  .hint { color: var(--text-2); font-size: 12px; }
+  .hint.error { color: var(--danger); }
+  input[type=url], input[type=password] {
+    height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--bg); color: var(--text); font: inherit;
+  }
+  input[aria-invalid=true] { border-color: var(--danger); }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+  /* Segmented control built from radio buttons */
+  .segmented { display: flex; padding: 2px; gap: 2px; border-radius: 6px; background: var(--bg-2); border: 0; margin: 0; }
+  fieldset.group { border: 0; padding: 0; margin: 0; min-width: 0; }
+  fieldset.group legend { padding: 0; margin-bottom: 6px; }
+  .segmented label { flex: 1; position: relative; }
+  .segmented input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .segmented span {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    min-height: 40px; border-radius: 4px; color: var(--text-2); font-size: 12px; font-weight: 500; line-height: 1.3;
+    transition: background .15s ease-out, color .15s ease-out;
+  }
+  .segmented small { font-weight: 400; font-size: 11px; }
+  .segmented input:checked + span { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  .segmented input:focus-visible + span { outline: 2px solid var(--focus); }
+  .group { display: flex; flex-direction: column; gap: 6px; }
+  .row { display: grid; grid-template-columns: 3fr 1.2fr; gap: 8px; }
+
+  /* Switch */
+  .switch { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+  .switch input { appearance: none; flex: none; width: 32px; height: 18px; margin: 2px 0 0; border-radius: 9px; background: var(--border); position: relative; cursor: pointer; transition: background .15s ease-out; }
+  .switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .15s ease-out; }
+  .switch input:checked { background: var(--brand); }
+  .switch input:checked::after { transform: translateX(14px); }
+
+  details { border-top: 1px solid var(--border); padding-top: 12px; }
+  summary { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; font-weight: 500; font-size: 12px; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: ''; width: 6px; height: 6px; border-right: 1.5px solid var(--text-2); border-bottom: 1.5px solid var(--text-2); transform: rotate(-45deg); transition: transform .15s ease-out; }
+  details[open] summary::before { transform: rotate(45deg); }
+  .status { margin-left: auto; display: flex; align-items: center; gap: 6px; color: var(--text-2); font-weight: 400; }
+  .status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--border); }
+  .status[data-state=ok]::before { background: var(--success); }
+  .status[data-state=down]::before { background: var(--danger); }
+  details .field { margin-top: 12px; }
+
+  footer { position: sticky; bottom: 0; padding: 12px 16px 16px; background: var(--bg); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; }
+  .progress[hidden], .notice[hidden] { display: none; }
+  .progress-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 6px; }
+  .progress-head strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .track { height: 6px; border-radius: 3px; background: var(--bg-2); overflow: hidden; }
+  .bar { height: 100%; width: 0; border-radius: 3px; background: var(--brand); transition: width .4s ease-out; }
+  .progress-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .notice { padding: 10px 12px; border-radius: 6px; font-size: 12px; }
+  .notice.error { background: var(--danger-bg); color: var(--danger); }
+  .notice.success { background: var(--bg-2); }
+  .notice.success::before { content: '✓ '; color: var(--success); font-weight: 600; }
+  .notice ul { margin: 6px 0 0; padding-left: 16px; color: var(--text-2); }
+
+  button { height: 40px; border: 0; border-radius: 6px; background: var(--brand); color: var(--on-brand); font: inherit; font-weight: 600; cursor: pointer; transition: background .15s ease-out; }
+  button:hover:not(:disabled) { background: var(--brand-hover); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
 </style>
-<form id="form">
-  <label for="url">Alamat halaman</label>
-  <input id="url" type="url" placeholder="https://contoh.com" required>
-  <div class="row">
-    <div><label for="width">Lebar</label>
-      <select id="width"><option value="1440">Desktop 1440</option><option value="1280">Laptop 1280</option><option value="390">Mobile 390</option></select></div>
-    <div><label for="scale">Ketajaman</label>
-      <select id="scale"><option value="1">1×</option><option value="2">2×</option></select></div>
-  </div>
-  <label class="check"><input id="animations" type="checkbox" checked>Sertakan breakdown animasi</label>
-  <label for="server">Alamat server</label>
-  <input id="server" type="url" value="http://localhost:8787" required>
-  <label for="key">Kunci API (kosongkan untuk server lokal)</label>
-  <input id="key" type="password" autocomplete="off">
-  <button id="go">Potret</button>
-  <div id="progress" hidden>
-    <div id="track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div id="bar"></div></div>
-    <div id="info"><span id="percent">0%</span><span id="eta"></span></div>
-  </div>
-  <div id="status" aria-live="polite"></div>
+
+<form id="form" novalidate>
+  <main>
+    <header>
+      <h1>Skrincute</h1>
+      <p>Full-page screenshot with an animation breakdown, straight onto your canvas.</p>
+    </header>
+
+    <div class="field">
+      <label class="label" for="url">Page URL</label>
+      <input id="url" type="url" inputmode="url" placeholder="https://example.com" autocomplete="url" aria-describedby="url-hint">
+      <span class="hint" id="url-hint">Public pages only. Pages behind a login can’t be captured.</span>
+    </div>
+
+    <div class="row">
+      <fieldset class="group">
+        <legend class="label">Viewport</legend>
+        <div class="segmented">
+          <label><input type="radio" name="width" value="1440" checked><span>Desktop<small>1440</small></span></label>
+          <label><input type="radio" name="width" value="1280"><span>Laptop<small>1280</small></span></label>
+          <label><input type="radio" name="width" value="390"><span>Mobile<small>390</small></span></label>
+        </div>
+      </fieldset>
+      <fieldset class="group">
+        <legend class="label">Resolution</legend>
+        <div class="segmented">
+          <label><input type="radio" name="scale" value="1" checked><span>1×</span></label>
+          <label><input type="radio" name="scale" value="2"><span>2×</span></label>
+        </div>
+      </fieldset>
+    </div>
+
+    <label class="switch">
+      <input id="animations" type="checkbox" role="switch" checked>
+      <span><span class="label">Animation breakdown</span><br>
+        <span class="hint">Records reveals, scroll effects and tabs. Adds 20–60 seconds.</span></span>
+    </label>
+
+    <details id="settings">
+      <summary>Server <span class="status" id="server-status" aria-live="polite">Checking…</span></summary>
+      <div class="field">
+        <label class="label" for="server">Server URL</label>
+        <input id="server" type="url" value="http://localhost:8787" aria-describedby="server-hint">
+        <span class="hint" id="server-hint">Start it with <b>run-server.bat</b> and keep that window open.</span>
+      </div>
+      <div class="field">
+        <label class="label" for="key">API key</label>
+        <input id="key" type="password" autocomplete="off" aria-describedby="key-hint">
+        <span class="hint" id="key-hint">Leave empty for a local server.</span>
+      </div>
+    </details>
+  </main>
+
+  <footer>
+    <div class="progress" id="progress" hidden>
+      <div class="progress-head"><span id="step">Starting…</span><strong id="percent">0%</strong></div>
+      <div class="track" role="progressbar" id="track" aria-label="Capture progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="bar" id="bar"></div></div>
+      <div class="progress-foot"><span id="elapsed">0 s elapsed</span><span id="eta"></span></div>
+    </div>
+    <div class="notice" id="notice" role="status" hidden></div>
+    <button id="go" type="submit">Capture page</button>
+  </footer>
 </form>
+
 <script>
   const $ = (id) => document.getElementById(id);
   const post = (message) => parent.postMessage({ pluginMessage: message }, '*');
-  const status = (text, error) => {
-    $('status').textContent = text;
-    $('status').className = error ? 'error' : '';
+  const radio = (name) => document.querySelector(`input[name=${name}]:checked`).value;
+  const setRadio = (name, value) => {
+    const input = document.querySelector(`input[name=${name}][value="${value}"]`);
+    if (input) input.checked = true;
   };
+  const serverUrl = () => $('server').value.trim().replace(/\/+$/, '');
 
+  // ---------- notices ----------
+  function notice(kind, message, list = []) {
+    const box = $('notice');
+    box.hidden = !message;
+    box.className = 'notice ' + kind;
+    box.textContent = message || '';
+    if (list.length) {
+      const ul = document.createElement('ul');
+      for (const item of list) ul.appendChild(Object.assign(document.createElement('li'), { textContent: item }));
+      box.appendChild(ul);
+    }
+  }
+
+  function fieldError(id, message) {
+    const hint = $(id + '-hint');
+    hint.dataset.default ||= hint.innerHTML;
+    $(id).setAttribute('aria-invalid', message ? 'true' : 'false');
+    hint.classList.toggle('error', !!message);
+    if (message) hint.textContent = message; else hint.innerHTML = hint.dataset.default;
+  }
+
+  // ---------- progress ----------
   let started = 0;
-  const progress = (value) => {
+  let timer = null;
+  let last = 0;
+  const seconds = (s) => (s >= 90 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`);
+
+  function progress(value, step) {
     $('progress').hidden = value === null;
     if (value === null) return;
+    last = value;
     $('bar').style.width = value + '%';
     $('percent').textContent = value + '%';
     $('track').setAttribute('aria-valuenow', value);
-    // Perkiraan sisa waktu dari kecepatan sejauh ini; baru ditampilkan setelah cukup data.
-    const seconds = (Date.now() - started) / 1000;
-    const left = Math.ceil(seconds * (100 - value) / value);
-    $('eta').textContent = value === 100 ? `selesai dalam ${Math.round(seconds)} detik`
-      : value < 20 || value >= 96 ? '' : left >= 90 ? `± ${Math.round(left / 60)} menit lagi` : `± ${left} detik lagi`;
-  };
+    if (step) $('step').textContent = step;
+    tick();
+  }
 
-  // Baca balasan server baris per baris.
+  function tick() {
+    const s = (Date.now() - started) / 1000;
+    $('elapsed').textContent = `${seconds(s)} elapsed`;
+    // Estimate from the speed so far; only shown once there is enough data.
+    $('eta').textContent = last >= 20 && last < 96 ? `about ${seconds(s * (100 - last) / last)} left` : '';
+  }
+
+  function busy(on) {
+    $('go').disabled = on;
+    $('go').textContent = on ? 'Capturing…' : 'Capture page';
+    clearInterval(timer);
+    if (on) timer = setInterval(tick, 1000);
+  }
+
+  // ---------- server status ----------
+  async function checkServer() {
+    const status = $('server-status');
+    status.dataset.state = '';
+    status.textContent = 'Checking…';
+    try {
+      await fetch(serverUrl() + '/', { mode: 'no-cors', signal: AbortSignal.timeout(3000) });
+      status.dataset.state = 'ok';
+      status.textContent = 'Connected';
+      return true;
+    } catch {
+      status.dataset.state = 'down';
+      status.textContent = 'Not reachable';
+      return false;
+    }
+  }
+  $('server').addEventListener('change', checkServer);
+
+  // ---------- validation ----------
+  function validUrl() {
+    let value = $('url').value.trim();
+    if (value && !/^[a-z]+:\/\//i.test(value)) value = 'https://' + value;
+    try {
+      const url = new URL(value);
+      if (!/^https?:$/.test(url.protocol) || !url.hostname.includes('.')) throw new Error();
+      $('url').value = url.href;
+      fieldError('url', '');
+      return url.href;
+    } catch {
+      fieldError('url', value ? 'Enter a full web address, like https://example.com' : 'Enter the address of the page to capture.');
+      return null;
+    }
+  }
+  $('url').addEventListener('blur', () => { if ($('url').value.trim()) validUrl(); });
+
+  // ---------- streaming response ----------
   async function readResult(response) {
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = '';
@@ -76,58 +261,72 @@
         if (!raw) continue;
         const m = JSON.parse(raw);
         if (m.error) throw new Error(m.error);
-        if (m.slices) return m; // server versi lama
+        if (m.slices) return m;
         if (m.result) return m.result;
-        progress(m.progress);
-        status(m.text + '…');
+        progress(m.progress, m.text);
       }
-      if (done) throw new Error('Sambungan ke server terputus sebelum selesai.');
+      if (done) throw new Error('The connection to the server closed before the capture finished.');
     }
   }
 
+  // ---------- messages from the plugin ----------
   onmessage = (event) => {
     const m = event.data.pluginMessage;
     if (!m) return;
     if (m.type === 'settings') {
-      for (const [id, value] of Object.entries(m.settings)) $(id).value = value;
+      const s = m.settings;
+      setRadio('width', s.width || '1440');
+      setRadio('scale', s.scale || '1');
+      if (typeof s.animations === 'boolean') $('animations').checked = s.animations;
+      if (s.server) $('server').value = s.server;
+      if (s.key) $('key').value = s.key;
+      checkServer().then((ok) => { if (!ok) $('settings').open = true; });
+      return;
+    }
+    busy(false);
+    if (m.type === 'error') {
+      progress(null);
+      notice('error', m.text);
     } else {
-      progress(m.type === 'error' ? null : 100);
-      status(m.text, m.type === 'error');
-      $('go').disabled = false;
+      progress(100, 'Done');
+      $('eta').textContent = '';
+      notice('success', m.text, m.warnings || []);
     }
   };
 
   $('form').onsubmit = async (event) => {
     event.preventDefault();
-    const settings = {};
-    for (const id of ['width', 'scale', 'server', 'key']) settings[id] = $(id).value;
+    notice('', '');
+    const url = validUrl();
+    if (!url) return $('url').focus();
+    const settings = { width: radio('width'), scale: radio('scale'), animations: $('animations').checked, server: serverUrl(), key: $('key').value };
     post({ type: 'settings', settings });
-    $('go').disabled = true;
+
     started = Date.now();
-    progress(1);
-    status('Menghubungi server…');
+    busy(true);
+    progress(1, 'Connecting to server…');
     try {
       const headers = { 'Content-Type': 'application/json' };
-      if ($('key').value) headers.Authorization = 'Bearer ' + $('key').value;
-      const response = await fetch($('server').value.replace(/\/+$/, '') + '/capture', {
+      if (settings.key) headers.Authorization = 'Bearer ' + settings.key;
+      const response = await fetch(settings.server + '/capture', {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          url: $('url').value,
-          width: Number($('width').value),
-          scale: Number($('scale').value),
-          animations: $('animations').checked,
-        }),
+        body: JSON.stringify({ url, width: +settings.width, scale: +settings.scale, animations: settings.animations }),
       });
-      if (!response.ok) throw new Error((await response.json()).error);
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `Server error ${response.status}`);
       const data = await readResult(response);
-      progress(98);
-      status('Menyusun di Figma…');
+      progress(98, 'Placing on canvas…');
       post({ type: 'build', data });
     } catch (error) {
+      busy(false);
       progress(null);
-      status(error instanceof TypeError ? 'Server tidak bisa dihubungi. Apakah sudah dijalankan?' : error.message, true);
-      $('go').disabled = false;
+      if (error instanceof TypeError) {
+        $('settings').open = true;
+        checkServer();
+        notice('error', 'Can’t reach the server. Start run-server.bat and keep its window open, then try again.');
+      } else {
+        notice('error', error.message);
+      }
     }
   };
 </script>

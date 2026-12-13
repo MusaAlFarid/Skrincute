@@ -8,7 +8,7 @@ const HOST = process.env.HOST || '127.0.0.1';
 const API_KEY = process.env.API_KEY || '';
 
 if (HOST !== '127.0.0.1' && !API_KEY) {
-  console.error('API_KEY wajib diisi kalau server dibuka ke luar komputer ini.');
+  console.error('API_KEY is required when the server is reachable from other machines.');
   process.exit(1);
 }
 
@@ -32,15 +32,15 @@ async function main() {
   http.createServer((req, res) => {
     if (req.method === 'OPTIONS') return send(res, 204, {});
     if (req.method === 'GET' && req.url === '/') {
-      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-      return res.end('Server GerakShot sudah jalan. Tidak ada yang perlu dibuka di sini: pakai plugin GerakShot di Figma.');
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+      return res.end('Skrincute server is running. Nothing to open here: use the Skrincute plugin in Figma.');
     }
-    if (req.method !== 'POST' || req.url !== '/capture') return send(res, 404, { error: 'tidak ditemukan' });
+    if (req.method !== 'POST' || req.url !== '/capture') return send(res, 404, { error: 'Not found' });
     if (API_KEY && !crypto.timingSafeEqual(hash(req.headers.authorization || ''), hash('Bearer ' + API_KEY)))
-      return send(res, 401, { error: 'Kunci API salah.' });
+      return send(res, 401, { error: 'Wrong API key.' });
     // Tanpa kunci, hanya plugin (origin "null") atau alat lokal yang boleh, bukan situs web lain.
     if (!API_KEY && req.headers.origin && req.headers.origin !== 'null')
-      return send(res, 403, { error: 'origin ditolak' });
+      return send(res, 403, { error: 'Origin not allowed' });
 
     let body = '';
     req.on('data', (chunk) => {
@@ -48,14 +48,14 @@ async function main() {
       if (body.length > 10000) req.destroy();
     });
     req.on('end', async () => {
-      if (busy) return send(res, 429, { error: 'Server sedang memotret halaman lain. Coba lagi sebentar.' });
+      if (busy) return send(res, 429, { error: 'The server is busy capturing another page. Try again in a moment.' });
       busy = true;
       try {
         const options = JSON.parse(body);
         const url = new URL(options.url);
-        if (!['http:', 'https:'].includes(url.protocol)) throw new Error('URL harus http atau https.');
+        if (!['http:', 'https:'].includes(url.protocol)) throw new Error('The URL must start with http:// or https://.');
         await resolve(url.hostname);
-        console.log('memotret', url.href);
+        console.log('capturing', url.href);
         // Balasan bertahap: satu objek JSON per baris (progress, lalu hasil atau error).
         res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Access-Control-Allow-Origin': '*' });
         const line = (data) => res.write(JSON.stringify(data) + '\n');
@@ -72,7 +72,7 @@ async function main() {
         busy = false;
       }
     });
-  }).listen(PORT, HOST, () => console.log(`GerakShot server di http://${HOST}:${PORT}`));
+  }).listen(PORT, HOST, () => console.log(`Skrincute server running at http://${HOST}:${PORT}`));
 }
 
 main();

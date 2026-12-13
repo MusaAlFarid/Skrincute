@@ -71,7 +71,7 @@ async function record(page, view, scale, warnings, report) {
     for (const item of items) {
       item.frames = [];
       if (!item.scrollLinked && item.duration && found.length < MAX_ANIMATIONS * 3) {
-        const steps = [['awal', 0], ['tengah', 0.5], ['akhir', 1]];
+        const steps = [['start', 0], ['middle', 0.5], ['end', 1]];
         const back = await page.evaluate((id) => window.__gs.reveal(id), item.id);
         const rects = [];
         for (const [, p] of steps) rects.push(await page.evaluate(([id, q]) => window.__gs.seek(id, q), [item.id, p]));
@@ -107,7 +107,7 @@ async function record(page, view, scale, warnings, report) {
       const inside = shots.filter((s) => s.t >= item.start - 100 && s.t <= item.end + 400);
       if (inside.length) {
         const pick = (t) => inside.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
-        const steps = [['awal', item.start], ['tengah', (item.start + item.end) / 2], ['akhir', item.end + 200]];
+        const steps = [['start', item.start], ['middle', (item.start + item.end) / 2], ['end', item.end + 200]];
         for (const [name, t] of steps) {
           const r = item.rect;
           const shot = crop(PNG.sync.read(pick(t).buffer),
@@ -133,7 +133,7 @@ async function record(page, view, scale, warnings, report) {
   await settle(page, { onShot, max: 3000 });
   await drainCss();
   await drainJs();
-  for (const item of found) item.trigger = 'saat halaman dibuka';
+  for (const item of found) item.trigger = 'On page load';
 
   await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
   const step = Math.round(view.height * 0.5);
@@ -148,12 +148,12 @@ async function record(page, view, scale, warnings, report) {
     await drainCss();
     await drainJs();
     const { y, total } = await page.evaluate(metrics);
-    report(y / Math.max(1, Math.min(total, MAX_HEIGHT) - view.height), 'Merekam animasi');
-    for (const item of found.slice(before)) item.trigger = `saat scroll (≈ ${Math.round(y)} px)`;
+    report(y / Math.max(1, Math.min(total, MAX_HEIGHT) - view.height), 'Recording animations');
+    for (const item of found.slice(before)) item.trigger = `On scroll (≈ ${Math.round(y)} px)`;
     if (Math.abs(y - last) < 2) break;
     last = y;
   }
-  if (found.length > MAX_ANIMATIONS * 3) warnings.push('Animasi sangat banyak; sebagian tidak dipotret.');
+  if (found.length > MAX_ANIMATIONS * 3) warnings.push('Too many animations; some were not captured.');
   return found;
 }
 
@@ -164,13 +164,13 @@ async function recordEffects(page, view, report) {
   const effects = await page.evaluate(scan.findEffects);
   const results = [];
   for (const [index, fx] of effects.entries()) {
-    report(index / effects.length, 'Merekam efek scroll');
+    report(index / effects.length, 'Recording scroll effects');
     const frames = [];
     const probes = [];
     if (fx.type === 'swipe') {
       const el = page.locator(`[data-gs-fx="${fx.i}"]`);
       await el.evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
-      for (const [label, p] of [['awal', 0], ['tengah', 0.5], ['akhir', 1]]) {
+      for (const [label, p] of [['start', 0], ['middle', 0.5], ['end', 1]]) {
         await el.evaluate((node, q) => node.scrollTo({ left: (node.scrollWidth - node.clientWidth) * q, behavior: 'instant' }), p);
         await sleep(300);
         await page.evaluate(() => window.__gs.freeze());
@@ -193,16 +193,16 @@ async function recordEffects(page, view, report) {
       return first.w > 0 && Math.max(...values) - Math.min(...values) > min;
     });
     let title = 'Scroll stack card';
-    if (fx.type === 'swipe') title = 'Horizontal scroll (geser)';
+    if (fx.type === 'swipe') title = 'Horizontal swipe';
     else if (varies('x', view.width * 0.2)) title = 'Horizontal scroll';
     else if (fx.type === 'pin') {
       // Sidebar yang sekadar menempel bukan animasi.
       if (!varies('x', 8) && !varies('o', 0.2) && !varies('w', 8) && !varies('y', view.height * 0.3)) continue;
-      title = 'Pinned scroll';
+      title = varies('w', 8) ? 'Scroll zoom (pinned)' : varies('o', 0.2) ? 'Scroll fade sequence (pinned)' : 'Pinned scroll';
     }
     results.push({
       fx, title, kind: 'scroll', frames, count: 1, delays: [], props: [], estimated: false,
-      selector: '', trigger: fx.type === 'swipe' ? 'digeser ke samping' : 'mengikuti scroll',
+      selector: '', trigger: fx.type === 'swipe' ? 'Swipe / drag sideways' : 'Scroll position (scrubbed)',
       duration: null, easing: '—', iterations: 1,
       rect: { x: 0, y: fx.top, w: view.width, h: Math.min(fx.height, view.height) },
     });
@@ -215,7 +215,7 @@ async function recordTabs(page, view, report) {
   const groups = await page.evaluate(scan.findTabs);
   const results = [];
   for (const [index, g] of groups.entries()) {
-    report(index / groups.length, 'Merekam tab');
+    report(index / groups.length, 'Recording tabs');
     const frames = [];
     let timing = null;
     for (const [k, label] of g.labels.entries()) {
@@ -242,7 +242,7 @@ async function recordTabs(page, view, report) {
     if (frames.length < 2) continue;
     results.push({
       title: g.type === 'tabs' ? 'Tab switch' : 'Slider / carousel', kind: 'tabs', frames, count: 1, delays: [], props: [],
-      estimated: false, selector: '', trigger: 'klik', duration: timing && timing.duration,
+      estimated: false, selector: '', trigger: 'Click', duration: timing && timing.duration,
       easing: timing ? timing.easing : '—', iterations: 1, rect: { x: g.x, y: g.y, w: g.w, h: g.h },
     });
   }
@@ -281,12 +281,16 @@ function group(found) {
     .map((g) => ({
       section: g.section,
       isText: g.isText,
+      textLength: g.textLength,
+      hasSpace: g.hasSpace,
+      clipped: g.clipped,
+      scrollLinked: g.scrollLinked,
       kind: g.kind,
       name: g.name,
       selector: g.selector,
       count: g.elements.size,
       rect: g.rect,
-      trigger: g.scrollLinked ? 'terikat posisi scroll' : g.trigger,
+      trigger: g.scrollLinked ? 'Scroll position (scrubbed)' : g.trigger,
       duration: g.duration,
       delays: [...new Set(g.delays)].sort((a, b) => a - b),
       easing: g.easing,
@@ -310,7 +314,7 @@ async function shoot(page, view, inner, scale, warnings, report) {
     let { y, total } = await page.evaluate(metrics);
     if (total > MAX_HEIGHT) {
       total = MAX_HEIGHT;
-      if (!warnings.some((w) => w.startsWith('Halaman dipotong'))) warnings.push(`Halaman dipotong di ${MAX_HEIGHT} px.`);
+      if (!warnings.some((w) => w.startsWith('Page cut off'))) warnings.push(`Page cut off at ${MAX_HEIGHT} px.`);
     }
     const isLast = y + view.height >= total - 1;
     await page.evaluate(([a, b]) => window.__gs.pinned(a, b), [target === 0, isLast]);
@@ -321,7 +325,7 @@ async function shoot(page, view, inner, scale, warnings, report) {
     if (to <= from) break;
     rows.push(png.data.subarray(from * png.width * 4, to * png.width * 4));
     done = y + to / scale;
-    report(done / total, 'Memotret halaman');
+    report(done / total, 'Capturing page');
     if (isLast || done >= total) break;
   }
   const data = Buffer.concat(rows);
@@ -345,7 +349,7 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
     onProgress(percent, text);
   };
   const range = (from, to) => (ratio, text) => report(from + (to - from) * Math.min(1, ratio), text);
-  report(2, 'Menyalakan browser');
+  report(2, 'Starting browser');
   scale = scale === 2 ? 2 : 1;
   width = Math.min(Math.max(Math.round(width) || 1440, 320), MAX_IMAGE / scale);
   const height = width < 600 ? 844 : 900;
@@ -354,15 +358,15 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale });
     await context.addInitScript({ path: path.join(__dirname, 'recorder.js') });
     const page = await context.newPage();
-    report(6, 'Membuka halaman');
+    report(6, 'Opening page');
     const response = await page.goto(url, { waitUntil: 'load', timeout: 30000 });
-    if (response && response.status() >= 400) throw new Error(`Halaman membalas status ${response.status()}`);
+    if (response && response.status() >= 400) throw new Error(`The page responded with status ${response.status()}`);
     await page.addStyleTag({ content: '::-webkit-scrollbar{display:none} html{scroll-behavior:auto!important}' }).catch(() => {});
     const warnings = [];
     const inner = await page.evaluate(findScroller);
     const view = inner || { x: 0, y: 0, width, height };
-    if (inner) warnings.push('Halaman memakai scroll di dalam container; hanya isi container yang dipotret.');
-    report(12, animations ? 'Merekam animasi' : 'Memotret halaman');
+    if (inner) warnings.push('This page scrolls inside a container; only that container was captured.');
+    report(12, animations ? 'Recording animations' : 'Capturing page');
     let found = animations ? await record(page, view, scale, warnings, range(12, 55)) : [];
     const effects = animations && !inner ? await recordEffects(page, view, range(55, 65)) : [];
     // Gerak di dalam efek scroll sudah diwakili kartu efeknya.
@@ -394,7 +398,7 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
       ...tabs.map((t) => ({ ...t, section: sectionAt(sections, t.rect.y + Math.min(t.rect.h, view.height) / 2) })),
     ].sort((a, b) => a.section - b.section || a.rect.y - b.rect.y)
       .map((a, i) => ({ ...a, n: i + 1 }));
-    report(96, 'Mengirim hasil');
+    report(96, 'Sending result');
     return {
       title: await page.title(),
       url: page.url(),

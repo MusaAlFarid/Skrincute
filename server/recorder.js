@@ -35,6 +35,13 @@
     [...el.querySelectorAll('*')].every((c) => /^(SPAN|EM|STRONG|B|I|BR|A|MARK|SMALL|SUP|SUB)$/.test(c.tagName)) &&
     (!!el.closest('h1,h2,h3,h4,p,blockquote') || parseFloat(getComputedStyle(el).fontSize) >= 24);
 
+  const textInfo = (el) => ({
+    isText: isText(el),
+    textLength: el.textContent.trim().length,
+    hasSpace: /\s/.test(el.textContent.trim()),
+    clipped: !!el.parentElement && /hidden|clip/.test(getComputedStyle(el.parentElement).overflowY),
+  });
+
   const pageRect = (el) => {
     const r = el.getBoundingClientRect();
     const o = scrollOffset();
@@ -56,7 +63,7 @@
       const skip = ['offset', 'computedOffset', 'easing', 'composite'];
       const props = [...new Set(keys.flatMap((k) => Object.keys(k)))]
         .filter((k) => !skip.includes(k))
-        .map((k) => ({ prop: k, from: String(first[k] ?? ''), to: String(last[k] ?? '') }));
+        .map((k) => ({ prop: k, from: String(first[k] ?? ''), to: String(last[k] ?? ''), values: keys.map((f) => String(f[k] ?? '')) }));
       const kind = a.constructor.name === 'CSSAnimation' ? 'css-animation'
         : a.constructor.name === 'CSSTransition' ? 'css-transition' : 'waapi';
       const id = nextId++;
@@ -66,10 +73,10 @@
         kind,
         name: a.animationName || a.transitionProperty || a.id || '',
         selector: label(effect.target, effect.pseudoElement),
-        isText: isText(effect.target),
+        ...textInfo(effect.target),
         rect: pageRect(effect.target),
-        duration: onClock && typeof timing.duration === 'number' ? timing.duration : null,
-        delay: onClock ? timing.delay : null,
+        duration: onClock && typeof timing.duration === 'number' ? Math.round(timing.duration) : null,
+        delay: onClock ? Math.round(timing.delay) : null,
         easing: first.easing && first.easing !== 'linear' ? first.easing : timing.easing,
         iterations: timing.iterations === Infinity ? 'infinite' : timing.iterations,
         scrollLinked: !onClock,
@@ -87,12 +94,18 @@
   const read = (el) => {
     const cs = getComputedStyle(el);
     const m = new DOMMatrixReadOnly(cs.transform === 'none' ? undefined : cs.transform);
-    return { opacity: +cs.opacity, x: m.m41, y: m.m42, scale: Math.hypot(m.a, m.b) };
+    return {
+      opacity: +cs.opacity, x: m.m41, y: m.m42, scale: Math.hypot(m.a, m.b),
+      rotate: Math.atan2(m.b, m.a) * 180 / Math.PI,
+      blur: parseFloat((/blur\(([\d.]+)px/.exec(cs.filter) || [])[1]) || 0,
+      clip: cs.clipPath,
+    };
   };
 
   const differs = (a, b) =>
     Math.abs(a.opacity - b.opacity) > 0.01 || Math.abs(a.x - b.x) > 0.5 ||
-    Math.abs(a.y - b.y) > 0.5 || Math.abs(a.scale - b.scale) > 0.005;
+    Math.abs(a.y - b.y) > 0.5 || Math.abs(a.scale - b.scale) > 0.005 ||
+    Math.abs(a.rotate - b.rotate) > 0.5 || Math.abs(a.blur - b.blur) > 0.2 || a.clip !== b.clip;
 
   function finalize(el, w, now, looping) {
     watch.delete(el);
@@ -105,7 +118,7 @@
       kind: 'js',
       name: '',
       selector: label(el),
-      isText: isText(el),
+      ...textInfo(el),
       rect: pageRect(el),
       start: w.start,
       end: looping ? now : w.lastChange,

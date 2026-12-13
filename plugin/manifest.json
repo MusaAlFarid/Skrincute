@@ -1,6 +1,6 @@
 {
-  "name": "GerakShot",
-  "id": "gerakshot-dev",
+  "name": "Skrincute",
+  "id": "skrincute-dev",
   "api": "1.0.0",
   "main": "code.js",
   "ui": "ui.html",
@@ -8,7 +8,7 @@
   "documentAccess": "dynamic-page",
   "networkAccess": {
     "allowedDomains": ["*"],
-    "reasoning": "Alamat server screenshot diisi sendiri oleh pengguna.",
+    "reasoning": "The user enters the address of their own capture server.",
     "devAllowedDomains": ["http://localhost:8787"]
   }
 }

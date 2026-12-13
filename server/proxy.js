@@ -15,7 +15,7 @@ async function resolve(host) {
   const list = await dns.lookup(host.replace(/^\[|\]$/g, ''), { all: true });
   for (const { address, family } of list) {
     const type = family === 6 ? 'ipv6' : 'ipv4';
-    if (blocked.check(address, type)) throw new Error('alamat internal diblokir: ' + host);
+    if (blocked.check(address, type)) throw new Error('Internal network addresses are blocked: ' + host);
   }
   return list[0];
 }

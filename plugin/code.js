@@ -1,34 +1,79 @@
-figma.showUI(__html__, { width: 340, height: 480 });
+figma.showUI(__html__, { width: 360, height: 560, themeColors: true, title: 'Skrincute' });
 
 figma.clientStorage.getAsync('settings').then((settings) => {
   figma.ui.postMessage({ type: 'settings', settings: settings || {} });
 });
 
-const ACCENT = { r: 1, g: 0.29, b: 0.11 };
-const INK = { r: 0.1, g: 0.1, b: 0.12 };
-const MUTED = { r: 0.42, g: 0.42, b: 0.47 };
-const WHITE = { r: 1, g: 1, b: 1 };
+// Design tokens for everything drawn on the canvas.
+const COLOR = {
+  accent: { r: 0.05, g: 0.6, b: 1 },        // Figma blue #0D99FF
+  ink: { r: 0.1, g: 0.1, b: 0.1 },          // #1A1A1A, 16:1 on white
+  muted: { r: 0.4, g: 0.4, b: 0.4 },        // #666666, 5.7:1 on white
+  line: { r: 0.9, g: 0.9, b: 0.9 },
+  surface: { r: 0.96, g: 0.96, b: 0.96 },   // #F5F5F5
+  white: { r: 1, g: 1, b: 1 },
+  chip: { r: 0.9, g: 0.96, b: 1 },
+  chipInk: { r: 0, g: 0.39, b: 0.7 },       // 6.3:1 on chip
+};
+const FONT = { regular: 'Regular', medium: 'Medium', bold: 'Semi Bold' };
+const CARD = 400;   // width of a normal card
+const STATE = 320;  // width of one state in a horizontal row
 const solid = (color) => [{ type: 'SOLID', color }];
+
+const KIND = {
+  'css-animation': 'CSS animation',
+  'css-transition': 'CSS transition',
+  waapi: 'Web Animations API',
+  js: 'JavaScript (estimated)',
+  scroll: 'Scroll effect',
+  tabs: 'Interaction',
+};
+
+// The server can be older or newer than the plugin: fill every field so nothing reads "undefined".
+function clean(a, i) {
+  const str = (v, fallback) => (v === undefined || v === null || v === '' || v === 'undefined' ? fallback : String(v));
+  return {
+    n: Number.isFinite(a.n) ? a.n : i + 1,
+    title: str(a.title, str(a.name, 'Animation')),
+    kind: KIND[a.kind] || 'Animation',
+    wide: a.kind === 'tabs' || a.kind === 'scroll',
+    scroll: a.kind === 'scroll',
+    selector: str(a.selector, ''),
+    count: Number(a.count) || 1,
+    section: a.section,
+    rect: a.rect || { x: 0, y: 0, w: 0, h: 0 },
+    trigger: str(a.trigger, '—'),
+    duration: Number(a.duration) || 0,
+    delays: Array.isArray(a.delays) ? a.delays.filter(Number.isFinite) : [],
+    easing: str(a.easing, '—'),
+    iterations: a.iterations === 'infinite' ? 'Infinite' : `${Number(a.iterations) || 1}×`,
+    estimated: !!a.estimated,
+    props: (a.props || []).filter((p) => p && p.prop),
+    frames: (a.frames || []).filter((f) => f && f.data && f.w > 0 && f.h > 0)
+      .map((f, k) => ({ ...f, label: str(f.label, `State ${k + 1}`) })),
+  };
+}
 
 function imageRect(name, data, width, height) {
   const image = figma.createImage(figma.base64Decode(data));
   const rect = figma.createRectangle();
   rect.name = name;
-  rect.resize(width, height);
+  rect.resize(Math.max(1, width), Math.max(1, height));
   rect.fills = [{ type: 'IMAGE', scaleMode: 'FILL', imageHash: image.hash }];
   return rect;
 }
 
-function text(value, size, color, bold) {
+function text(value, size, color, weight = 'regular', lineHeight) {
   const node = figma.createText();
-  node.fontName = { family: 'Inter', style: bold ? 'Bold' : 'Regular' };
+  node.fontName = { family: 'Inter', style: FONT[weight] };
   node.characters = value;
   node.fontSize = size;
   node.fills = solid(color);
+  if (lineHeight) node.lineHeight = { value: lineHeight, unit: 'PIXELS' };
   return node;
 }
 
-function stack(name, direction, gap, padding) {
+function stack(name, direction, gap, padding = 0) {
   const node = figma.createFrame();
   node.name = name;
   node.layoutMode = direction;
@@ -40,125 +85,157 @@ function stack(name, direction, gap, padding) {
   return node;
 }
 
-// Lebar tetap, teks turun baris.
-function addLine(parent, node, width) {
+// Fixed width, wrapping text.
+function addText(parent, node, width) {
   parent.appendChild(node);
   node.textAutoResize = 'HEIGHT';
   node.resize(width, node.height);
+  return node;
 }
 
 function marker(n) {
-  const node = figma.createFrame();
-  node.name = `Penanda ${n}`;
+  const node = stack(`Marker ${n}`, 'HORIZONTAL', 0);
   node.resize(28, 28);
+  node.primaryAxisSizingMode = 'FIXED';
+  node.counterAxisSizingMode = 'FIXED';
+  node.primaryAxisAlignItems = 'CENTER';
+  node.counterAxisAlignItems = 'CENTER';
   node.cornerRadius = 14;
-  node.fills = solid(ACCENT);
-  node.strokes = solid(WHITE);
+  node.fills = solid(COLOR.accent);
+  node.strokes = solid(COLOR.white);
   node.strokeWeight = 2;
-  const label = text(String(n), 13, WHITE, true);
-  node.appendChild(label);
-  label.resize(28, 28);
-  label.textAlignHorizontal = 'CENTER';
-  label.textAlignVertical = 'CENTER';
+  node.appendChild(text(String(n), 12, COLOR.white, 'bold'));
+  return node;
+}
+
+function chip(label) {
+  const node = stack(label, 'HORIZONTAL', 0);
+  node.paddingLeft = node.paddingRight = 8;
+  node.paddingTop = node.paddingBottom = 3;
+  node.cornerRadius = 4;
+  node.fills = solid(COLOR.chip);
+  node.appendChild(text(label, 11, COLOR.chipInk, 'medium'));
   return node;
 }
 
 const ms = (value) => `${Math.round(value)} ms`;
 
-function specLines(a) {
+function specs(a) {
   const approx = a.estimated ? '≈ ' : '';
+  const rows = [['Trigger', a.trigger]];
+  if (a.scroll) return rows;
   const delays = a.delays.length === 0 ? '—'
     : a.delays.length === 1 ? ms(a.delays[0])
-    : `${ms(a.delays[0])} – ${ms(a.delays[a.delays.length - 1])} (bergiliran)`;
-  return [
-    `Pemicu: ${a.trigger || '—'}`,
-    `Durasi: ${a.duration ? approx + ms(a.duration) : '—'}`,
-    `Delay: ${delays}`,
-    `Easing: ${approx}${a.easing}`,
-    `Pengulangan: ${a.iterations === 'infinite' ? 'terus-menerus' : a.iterations + '×'}`,
-    ...a.props.slice(0, 6).map((p) => `${p.prop}: ${p.from || '—'} → ${p.to || '—'}`),
-  ].join('\n');
+    : `${ms(a.delays[0])} → ${ms(a.delays[a.delays.length - 1])} (stagger)`;
+  rows.push(
+    ['Duration', a.duration ? approx + ms(a.duration) : '—'],
+    ['Delay', delays],
+    ['Easing', a.easing === '—' ? '—' : approx + a.easing],
+    ['Repeat', a.iterations],
+  );
+  for (const p of a.props.slice(0, 6)) rows.push([p.prop, `${p.from || '—'} → ${p.to || '—'}`]);
+  return rows;
 }
 
-const KIND = { scroll: 'Efek scroll', tabs: 'Interaksi', 'css-animation': 'CSS animation', 'css-transition': 'CSS transition', waapi: 'Web Animations', js: 'JavaScript (perkiraan)' };
+function specTable(rows, width) {
+  const table = stack('Specs', 'VERTICAL', 0);
+  for (const [key, value] of rows) {
+    const row = stack(key, 'HORIZONTAL', 12);
+    row.paddingTop = row.paddingBottom = 6;
+    row.strokes = solid(COLOR.line);
+    row.strokeTopWeight = 1;
+    row.strokeBottomWeight = row.strokeLeftWeight = row.strokeRightWeight = 0;
+    addText(row, text(key, 11, COLOR.muted, 'medium', 16), 88);
+    addText(row, text(value, 12, COLOR.ink, 'regular', 16), width - 100);
+    table.appendChild(row);
+  }
+  return table;
+}
+
+function frames(a, width) {
+  if (a.wide) {
+    const row = stack('States (horizontal)', 'HORIZONTAL', 12);
+    for (const f of a.frames) {
+      const column = stack(f.label, 'VERTICAL', 6);
+      const image = imageRect(f.label, f.data, STATE, f.h * STATE / f.w);
+      image.cornerRadius = 6;
+      image.strokes = solid(COLOR.line);
+      column.appendChild(image);
+      addText(column, text(f.label, 11, COLOR.muted, 'medium'), STATE);
+      row.appendChild(column);
+    }
+    return row;
+  }
+  const row = stack('Frames', 'HORIZONTAL', 8);
+  const size = (width - 16) / 3;
+  for (const f of a.frames.slice(0, 3)) {
+    const column = stack(f.label, 'VERTICAL', 6);
+    const box = figma.createFrame();
+    box.name = 'Frame';
+    box.resize(size, size * 0.75);
+    box.fills = solid(COLOR.surface);
+    box.cornerRadius = 6;
+    const k = Math.min((size - 8) / f.w, (size * 0.75 - 8) / f.h);
+    const image = imageRect(f.label, f.data, f.w * k, f.h * k);
+    box.appendChild(image);
+    image.x = (size - image.width) / 2;
+    image.y = (size * 0.75 - image.height) / 2;
+    column.appendChild(box);
+    addText(column, text(f.label, 11, COLOR.muted, 'medium'), size);
+    row.appendChild(column);
+  }
+  return row;
+}
 
 function card(a) {
-  // Tab dan efek scroll: tiap keadaan dibuat besar dan dijejerkan horizontal.
-  const wide = a.kind === 'tabs' || a.kind === 'scroll';
-  const STATE = 360;
-  const WIDTH = wide ? Math.max(388, a.frames.length * (STATE + 12) - 12) : 388;
-  const node = stack(`${a.n}. ${a.title}`, 'VERTICAL', 10, 16);
-  node.fills = solid(WHITE);
-  node.cornerRadius = 12;
+  const width = a.wide ? Math.max(CARD, a.frames.length * (STATE + 12) - 12) : CARD;
+  const node = stack(`${a.n}. ${a.title}`, 'VERTICAL', 12, 16);
+  node.fills = solid(COLOR.white);
+  node.strokes = solid(COLOR.line);
+  node.cornerRadius = 8;
 
-  const head = stack('Judul', 'HORIZONTAL', 10, 0);
+  const head = stack('Header', 'HORIZONTAL', 10);
   head.counterAxisAlignItems = 'CENTER';
   head.appendChild(marker(a.n));
-  addLine(head, text(a.title, 15, INK, true), WIDTH - 38);
+  addText(head, text(a.title, 15, COLOR.ink, 'bold', 20), width - 38);
   node.appendChild(head);
 
-  const count = a.count > 1 ? ` · ${a.count} elemen` : '';
-  addLine(node, text([KIND[a.kind] + count, a.selector].filter(Boolean).join('\n'), 11, MUTED), WIDTH);
+  const tags = stack('Tags', 'HORIZONTAL', 6);
+  tags.appendChild(chip(a.kind));
+  if (a.count > 1) tags.appendChild(chip(`${a.count} elements`));
+  node.appendChild(tags);
+  if (a.selector) addText(node, text(a.selector, 11, COLOR.muted, 'regular', 16), width);
 
-  if (a.frames.length && wide) {
-    const row = stack('Keadaan (horizontal)', 'HORIZONTAL', 12, 0);
-    for (const f of a.frames) {
-      const column = stack(f.label, 'VERTICAL', 6, 0);
-      column.appendChild(imageRect(f.label, f.data, STATE, Math.max(1, f.h * STATE / f.w)));
-      addLine(column, text(f.label, 12, INK, true), STATE);
-      row.appendChild(column);
-    }
-    node.appendChild(row);
-  } else if (a.frames.length) {
-    const row = stack('Frame', 'HORIZONTAL', 8, 0);
-    const size = (WIDTH - 16) / 3;
-    for (const f of a.frames) {
-      const column = stack(f.label, 'VERTICAL', 4, 0);
-      const k = Math.min(size / f.w, size / f.h);
-      const box = figma.createFrame();
-      box.name = 'Bingkai';
-      box.resize(size, size);
-      box.fills = solid({ r: 0.93, g: 0.93, b: 0.95 });
-      box.cornerRadius = 6;
-      const image = imageRect(f.label, f.data, Math.max(1, f.w * k), Math.max(1, f.h * k));
-      box.appendChild(image);
-      image.x = (size - image.width) / 2;
-      image.y = (size - image.height) / 2;
-      column.appendChild(box);
-      column.appendChild(text(f.label, 11, MUTED));
-      row.appendChild(column);
-    }
-    node.appendChild(row);
-  }
-
-  const specs = a.kind === 'scroll' ? `Pemicu: ${a.trigger}` : specLines(a);
-  addLine(node, text(specs, 12, INK), WIDTH);
+  if (a.frames.length) node.appendChild(frames(a, width));
+  node.appendChild(specTable(specs(a), width));
   return node;
 }
 
 async function build(data) {
-  await figma.loadFontAsync({ family: 'Inter', style: 'Regular' });
-  await figma.loadFontAsync({ family: 'Inter', style: 'Bold' });
+  for (const style of Object.values(FONT)) await figma.loadFontAsync({ family: 'Inter', style });
+  const sections = (data.sections || []).filter((s) => s && Number.isFinite(s.y));
+  const animations = (data.animations || []).map(clean);
+  const sectionName = (s) => `${String(s.n).padStart(2, '0')}  ${s.name || 'Section'}`;
 
-  const root = stack(`GerakShot — ${data.title || data.url}`, 'HORIZONTAL', 40, 0);
+  const root = stack(`Skrincute — ${data.title || data.url || 'Capture'}`, 'HORIZONTAL', 48, 48);
+  root.counterAxisAlignItems = 'MIN';
+  root.fills = solid(COLOR.surface);
 
-  const title = (s) => `${String(s.n).padStart(2, '0')} · ${s.name}`;
-  if (data.sections.length) {
+  if (sections.length) {
     const labels = figma.createFrame();
-    labels.name = 'Nama section';
-    labels.resize(240, data.height);
+    labels.name = 'Sections';
+    labels.resize(220, data.height);
     labels.fills = [];
     labels.clipsContent = false;
     root.appendChild(labels);
-    for (const s of data.sections) {
+    for (const s of sections) {
       const line = figma.createRectangle();
-      line.name = 'Batas section';
-      line.resize(240, 2);
-      line.fills = solid(ACCENT);
+      line.name = 'Section edge';
+      line.resize(220, 2);
+      line.fills = solid(COLOR.accent);
       labels.appendChild(line);
       line.y = Math.min(s.y, data.height - 2);
-      const label = text(title(s), 16, INK, true);
-      addLine(labels, label, 224);
+      const label = addText(labels, text(sectionName(s), 14, COLOR.ink, 'bold', 20), 220);
       label.y = Math.min(s.y + 10, data.height - label.height);
     }
   }
@@ -166,31 +243,33 @@ async function build(data) {
   const shot = figma.createFrame();
   shot.name = 'Screenshot';
   shot.resize(data.width, data.height);
-  shot.fills = solid(WHITE);
+  shot.fills = solid(COLOR.white);
   root.appendChild(shot);
-  data.slices.forEach((s, i) => {
-    const rect = imageRect(`Bagian ${i + 1}`, s.data, data.width, s.h);
+  (data.slices || []).forEach((s, i) => {
+    const rect = imageRect(`Part ${i + 1}`, s.data, data.width, s.h);
     shot.appendChild(rect);
     rect.y = s.y;
   });
 
-  if (data.animations.length) {
-    for (const a of data.animations) {
+  if (animations.length) {
+    for (const a of animations) {
       const dot = marker(a.n);
       shot.appendChild(dot);
-      // Geser sedikit kalau ada penanda lain di titik yang sama.
-      const same = data.animations.filter((b) => b.n < a.n && Math.abs(b.rect.x - a.rect.x) < 24 && Math.abs(b.rect.y - a.rect.y) < 24).length;
+      // Nudge markers that would sit on top of each other.
+      const same = animations.filter((b) => b.n < a.n && Math.abs(b.rect.x - a.rect.x) < 24 && Math.abs(b.rect.y - a.rect.y) < 24).length;
       dot.x = Math.min(Math.max(a.rect.x - 14 + same * 32, 4), data.width - 32);
       dot.y = Math.min(Math.max(a.rect.y - 14, 4), data.height - 32);
     }
-    const panel = stack('Breakdown animasi', 'VERTICAL', 16, 24);
-    panel.fills = solid({ r: 0.95, g: 0.95, b: 0.97 });
-    panel.cornerRadius = 16;
-    panel.appendChild(text(`Breakdown animasi (${data.animations.length})`, 22, INK, true));
-    let current = null;
-    for (const a of data.animations) {
-      const section = data.sections.find((s) => s.n === a.section);
-      if (section && a.section !== current) panel.appendChild(text(title(section), 18, INK, true));
+    const panel = stack('Animation breakdown', 'VERTICAL', 16);
+    panel.appendChild(text('Animation breakdown', 24, COLOR.ink, 'bold', 32));
+    panel.appendChild(text(`${animations.length} animation${animations.length > 1 ? 's' : ''} · ${data.url || ''}`, 12, COLOR.muted));
+    let current;
+    for (const a of animations) {
+      const section = sections.find((s) => s.n === a.section);
+      if (section && a.section !== current) {
+        const heading = text(sectionName(section), 16, COLOR.ink, 'bold', 24);
+        panel.appendChild(heading);
+      }
       current = a.section;
       panel.appendChild(card(a));
     }
@@ -202,15 +281,19 @@ async function build(data) {
   root.y = Math.round(center.y);
   figma.currentPage.selection = [root];
   figma.viewport.scrollAndZoomIntoView([root]);
+  return animations.length;
 }
 
 figma.ui.onmessage = async (message) => {
   if (message.type === 'settings') await figma.clientStorage.setAsync('settings', message.settings);
   if (message.type !== 'build') return;
   try {
-    await build(message.data);
-    const note = message.data.warnings.join(' ');
-    figma.ui.postMessage({ type: 'done', text: `Selesai. ${note}` });
+    const count = await build(message.data);
+    figma.ui.postMessage({
+      type: 'done',
+      text: `Added to canvas with ${count} animation${count === 1 ? '' : 's'}.`,
+      warnings: message.data.warnings || [],
+    });
   } catch (error) {
     figma.ui.postMessage({ type: 'error', text: String(error.message || error) });
   }

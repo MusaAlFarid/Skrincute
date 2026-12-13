@@ -5,7 +5,7 @@ const CURVES = {
   'ease-in': [0.42, 0, 1, 1],
   'ease-out': [0, 0, 0.58, 1],
   'ease-in-out': [0.42, 0, 0.58, 1],
-  'ease-out kuat (cubic-bezier 0.16, 1, 0.3, 1)': [0.16, 1, 0.3, 1],
+  'expo-out (cubic-bezier 0.16, 1, 0.3, 1)': [0.16, 1, 0.3, 1],
 };
 
 function bezier([x1, y1, x2, y2], x) {
@@ -19,7 +19,7 @@ function bezier([x1, y1, x2, y2], x) {
   return at((lo + hi) / 2, y1, y2);
 }
 
-const KEYS = { opacity: 0.01, x: 0.5, y: 0.5, scale: 0.005 };
+const KEYS = { opacity: 0.01, x: 0.5, y: 0.5, scale: 0.005, rotate: 0.5, blur: 0.2 };
 
 // samples: [{t, opacity, x, y, scale}] dengan t dalam ms sejak mulai.
 function describe(samples, duration) {
@@ -27,9 +27,10 @@ function describe(samples, duration) {
   const last = samples[samples.length - 1];
   const changed = Object.keys(KEYS).filter((k) => Math.abs(last[k] - first[k]) > KEYS[k]);
   const round = (v) => String(Math.round(v * 100) / 100);
-  const names = { opacity: 'opacity', x: 'translateX', y: 'translateY', scale: 'scale' };
+  const names = { opacity: 'opacity', x: 'translateX', y: 'translateY', scale: 'scale', rotate: 'rotate', blur: 'blur' };
   const props = changed.map((k) => ({ prop: names[k], from: round(first[k]), to: round(last[k]) }));
-  if (!changed.length || !duration || samples.length < 4) return { props, easing: 'tidak diketahui' };
+  if (first.clip !== last.clip) props.push({ prop: 'clipPath', from: first.clip, to: last.clip });
+  if (!changed.length || !duration || samples.length < 4) return { props, easing: 'unknown' };
 
   // Properti dengan perubahan paling jelas dipakai untuk mencocokkan kurva.
   const key = changed.sort((a, b) =>
@@ -44,7 +45,7 @@ function describe(samples, duration) {
     error = Math.sqrt(error / samples.length);
     if (!best || error < best.error) best = { name, error };
   }
-  return { props, easing: best.error < 0.12 ? best.name : 'kurva khusus / spring' };
+  return { props, easing: best.error < 0.12 ? best.name : 'custom curve / spring' };
 }
 
 module.exports = { describe };
