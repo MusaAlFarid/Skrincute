@@ -274,6 +274,7 @@
         el.style.setProperty(prop, value, 'important');
       };
       for (const el of document.querySelectorAll('body *')) {
+        if (el.closest('[data-gs-keep]')) continue;
         const cs = getComputedStyle(el);
         if (cs.position === 'sticky') hide(el, 'position', 'static');
         else if (cs.position === 'fixed') {

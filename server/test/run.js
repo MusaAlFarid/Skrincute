@@ -88,8 +88,8 @@ async function main() {
 
   console.log(data.sections.map((s) => `${s.n} ${s.name} @${Math.round(s.y)}`).join(' | '));
   console.log(data.animations.map((a) => `${a.n}. [s${a.section}] ${a.title} (${a.kind}, ${a.frames.length} frame, ${a.count}x)`).join('\n'));
-  // 5 layar awal + stack 1920 + galeri horizontal (dipendekkan 2700 → 900) + 2 section.
-  assert.strictEqual(data.height, 4000 + 1920 + 900 + 800 + 800, 'tinggi halaman');
+  // 5 screens + stack 1920 + pinned horizontal gallery 2700 + 2 sections.
+  assert.strictEqual(data.height, 4000 + 1920 + 2700 + 800 + 800, 'tinggi halaman');
   assert(!JSON.stringify(data.animations).includes('undefined'), 'no undefined');
   assert(data.animations.every((a) => /^[A-Z0-9].*\.$/.test(a.description) && !/div\.|span\./.test(a.description)), 'description');
   console.log(data.animations.map((a) => a.description).join('\n'));
@@ -114,6 +114,11 @@ async function main() {
   assert.deepStrictEqual(pixel(200, 1760), [255, 0, 0], 'elemen transition tidak bolong');
   assert.deepStrictEqual(pixel(400, 2560), [0, 160, 0], 'animasi JS selesai');
   assert.deepStrictEqual(pixel(600, 3900), [250, 200, 0], 'bagian akhir ada');
+  // No empty screens inside the pinned gallery: each one shows a panel (light blue or its dark border).
+  for (const y of [5920 + 450, 5920 + 1350, 5920 + 2250]) {
+    const c = pixel(600, y);
+    assert(String(c) !== '255,255,255', 'gallery screen empty at ' + y);
+  }
 
   const css = data.animations.find((a) => a.name === 'fadeUp');
   assert(css && css.duration === 600 && css.easing === 'ease-out' && css.frames.length === 3, 'CSS animation terbaca');

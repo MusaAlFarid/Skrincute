@@ -376,7 +376,9 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
       !effects.some((e) => e.fx.type !== 'swipe' && a.rect.y >= e.fx.top && a.rect.y < e.fx.top + e.fx.height));
     const collapsed = [];
     for (const e of effects) {
-      if (e.title === 'Horizontal scroll') collapsed.push(await page.evaluate(scan.collapse, e.fx.i));
+      // Pinned sections keep pinning while the page is captured, so each screen shows the next step.
+      if (e.fx.type !== 'swipe' && e.title !== 'Scroll stack card')
+        await page.evaluate((i) => document.querySelector(`[data-gs-fx="${i}"]`).setAttribute('data-gs-keep', ''), e.fx.i);
     }
     const image = await shoot(page, view, !!inner, scale, warnings, range(animations ? 65 : 12, 88));
 
