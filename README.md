@@ -1,4 +1,4 @@
-# GerakShot
+# Skrincute
 
 Plugin Figma untuk memotret halaman web secara penuh, lengkap dengan breakdown animasinya. Hasilnya langsung jadi layer di Figma.
 
