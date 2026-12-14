@@ -14,6 +14,9 @@ const COLOR = {
   white: { r: 1, g: 1, b: 1 },
   tag: { r: 0.9, g: 0.96, b: 1 },          // #E5F4FF
   tagInk: { r: 0, g: 0.39, b: 0.7 },       // #0063B3, 6.3:1 on the tag
+  warnBg: { r: 1, g: 0.957, b: 0.898 },     // #FFF4E5
+  warnInk: { r: 0.541, g: 0.294, b: 0 },    // #8A4B00, 6.9:1 on warnBg
+  warnLine: { r: 0.851, g: 0.467, b: 0.024 }, // #D97706, 3.2:1 on white
 };
 const FONT = { regular: 'Regular', medium: 'Medium', bold: 'Semi Bold' };
 const CARD = 400;   // width of a normal card
@@ -43,6 +46,7 @@ function clean(a, i) {
     easing: str(a.easing, '—'),
     iterations: a.iterations === 'infinite' ? 'Infinite' : `${Number(a.iterations) || 1}×`,
     estimated: !!a.estimated,
+    notVisible: !!a.notVisible,
     props: (a.props || []).filter((p) => p && p.prop),
     frames: (a.frames || []).filter((f) => f && f.data && f.w > 0 && f.h > 0)
       .map((f, k) => ({ ...f, label: str(f.label, `State ${k + 1}`) })),
@@ -197,6 +201,14 @@ function card(a) {
   kind.appendChild(text(a.interaction.explanation, 12, COLOR.muted, 'regular'));
   node.appendChild(kind);
   addText(node, text(a.description, 13, COLOR.ink, 'regular', 20), width);
+  if (a.notVisible) {
+    const note = stack('Not visible', 'HORIZONTAL', 0, 8);
+    note.paddingLeft = note.paddingRight = 12;
+    note.cornerRadius = 6;
+    note.fills = solid(COLOR.warnBg);
+    addText(note, text('Not visible in the screenshot: this element was empty when the page was captured, so its marker points at a blank area.', 12, COLOR.warnInk, 'medium', 16), width - 24);
+    node.appendChild(note);
+  }
 
   if (a.frames.length) node.appendChild(frames(a, width));
   node.appendChild(specTable(specs(a), width));
@@ -244,6 +256,28 @@ async function build(data) {
     shot.appendChild(rect);
     rect.y = s.y;
   });
+
+  // Areas that came out empty: outline them so they are not mistaken for design.
+  for (const b of (data.blank || []).filter((b) => b && b.w > 0 && b.h > 0)) {
+    const box = figma.createRectangle();
+    box.name = 'Looks empty';
+    box.resize(b.w, b.h);
+    box.x = b.x;
+    box.y = b.y;
+    box.fills = [];
+    box.strokes = solid(COLOR.warnLine);
+    box.strokeWeight = 3;
+    box.dashPattern = [12, 8];
+    shot.appendChild(box);
+    const label = stack('Looks empty label', 'HORIZONTAL', 0, 6);
+    label.paddingLeft = label.paddingRight = 10;
+    label.cornerRadius = 4;
+    label.fills = solid(COLOR.warnBg);
+    label.appendChild(text('Looks empty in the capture', 12, COLOR.warnInk, 'bold'));
+    shot.appendChild(label);
+    label.x = b.x + 8;
+    label.y = b.y + 8;
+  }
 
   if (animations.length) {
     const placed = [];

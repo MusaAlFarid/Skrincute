@@ -13,8 +13,12 @@
   const hidden = [];
   let nextId = 1;
   const elementIds = new WeakMap();
+  const byId = new Map();
   const elementId = (el) => {
-    if (!elementIds.has(el)) elementIds.set(el, nextId++);
+    if (!elementIds.has(el)) {
+      elementIds.set(el, nextId++);
+      byId.set(elementIds.get(el), new WeakRef(el));
+    }
     return elementIds.get(el);
   };
   let lastMutation = 0;
@@ -325,7 +329,10 @@
       for (const el of document.querySelectorAll('body *')) {
         if (el.closest('[data-gs-keep]')) continue;
         const cs = getComputedStyle(el);
-        if (cs.position === 'sticky') hide(el, 'position', 'static');
+        if (cs.position === 'sticky') {
+          hide(el, 'position', 'relative');
+          for (const side of ['top', 'bottom', 'left', 'right']) hide(el, side, 'auto');
+        }
         else if (cs.position === 'fixed') {
           const r = el.getBoundingClientRect();
           if (r.height >= innerHeight * 0.9) continue;
@@ -333,6 +340,61 @@
           if (atTop ? !isFirst : !isLast) hide(el, 'visibility', 'hidden');
         }
       }
+    },
+    // Images, videos and canvases on screen now (viewport px), and whether they failed to load.
+    media() {
+      const out = [];
+      for (const el of document.querySelectorAll('video, img, canvas')) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 120 || r.height < 80 || r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) continue;
+        if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+        const kind = el.tagName.toLowerCase() === 'img' ? 'image' : el.tagName.toLowerCase();
+        const failed = kind === 'video' ? el.readyState < 2 && !el.poster
+          : kind === 'image' ? el.complete && el.naturalWidth === 0 && !!el.currentSrc
+          : false;
+        // Still downloading its first frame (worth waiting a moment for).
+        const loading = kind === 'video' && el.readyState < 2 && el.networkState === 2;
+        out.push({ kind, failed, loading, x: r.left, y: r.top, w: r.width, h: r.height });
+      }
+      return out;
+    },
+    // Videos that play once are shown at their last frame, like every other animation.
+    async videosToEnd() {
+      const list = [...document.querySelectorAll('video')].filter((v) => {
+        const r = v.getBoundingClientRect();
+        return r.width >= 120 && r.bottom > 0 && r.top < innerHeight && !v.loop &&
+          v.readyState >= 1 && Number.isFinite(v.duration) && v.duration > 0.2 && v.currentTime < v.duration - 0.1;
+      });
+      await Promise.all(list.map((v) => new Promise((done) => {
+        const timer = setTimeout(done, 1500);
+        v.addEventListener('seeked', () => { clearTimeout(timer); done(); }, { once: true });
+        try { v.pause(); v.currentTime = v.duration - 0.05; } catch { clearTimeout(timer); done(); }
+      })));
+      return list.length;
+    },
+    // Gray boxes over media that could not load, so the screenshot never shows an unexplained gap.
+    placeholders(list) {
+      for (const old of document.querySelectorAll('[data-gs-placeholder]')) old.remove();
+      for (const m of list) {
+        const box = document.createElement('div');
+        box.setAttribute('data-gs-placeholder', '');
+        box.textContent = m.kind === 'video' ? 'Video couldn’t load' : 'Image couldn’t load';
+        box.style.cssText = `position:fixed;left:${m.x}px;top:${m.y}px;width:${m.w}px;height:${m.h}px;z-index:2147483647;
+          display:flex;align-items:center;justify-content:center;box-sizing:border-box;background:#ededed;
+          border:2px dashed #9a9a9a;color:#4d4d4d;font:500 16px/1.4 system-ui,sans-serif;pointer-events:none`;
+        document.documentElement.appendChild(box);
+      }
+    },
+    // Does the element hold something visible (text, media, a background image)?
+    hasContent(ids) {
+      return ids.map((id) => {
+        const ref = byId.get(parseInt(id, 10));
+        const el = ref && ref.deref();
+        if (!el || !el.isConnected) return false;
+        if (el.matches('img, video, canvas, svg, picture') || el.querySelector('img, video, canvas, svg, picture')) return true;
+        if ((el.innerText || '').trim()) return true;
+        return getComputedStyle(el).backgroundImage.includes('url(');
+      });
     },
   };
 })();

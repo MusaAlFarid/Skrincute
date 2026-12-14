@@ -368,6 +368,7 @@ function group(found) {
       kind: g.kind,
       name: g.name,
       selector: g.selector,
+      el: g.el,
       count: g.elements.size,
       rect: g.rect,
       trigger: g.scrollLinked ? 'Scroll position (scrubbed)' : g.trigger,
@@ -382,10 +383,34 @@ function group(found) {
     .map((g) => ({ ...g, title: naming.name(g) }));
 }
 
+// Is this area of the stitched screenshot a single flat color? (rect in CSS px)
+function isBlank(image, rect, inset = 0.08) {
+  const { data, width, height, scale } = image;
+  const x0 = Math.max(0, Math.round((rect.x + rect.w * inset) * scale));
+  const x1 = Math.min(width - 1, Math.round((rect.x + rect.w * (1 - inset)) * scale));
+  const y0 = Math.max(0, Math.round((rect.y + rect.h * inset) * scale));
+  const y1 = Math.min(height - 1, Math.round((rect.y + rect.h * (1 - inset)) * scale));
+  if (x1 - x0 < 40 || y1 - y0 < 40) return false;
+  let lo = 255;
+  let hi = 0;
+  const step = Math.max(1, Math.round(2 * scale));
+  for (let y = y0; y <= y1; y += step) {
+    for (let x = x0, k = (y * width + x0) * 4; x <= x1; x += step, k += step * 4) {
+      const v = 0.2126 * data[k] + 0.7152 * data[k + 1] + 0.0722 * data[k + 2];
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+      if (hi - lo >= 8) return false;
+    }
+  }
+  return true;
+}
+
 // Potret per layar lalu sambung menjadi irisan setinggi maksimal 4096 px.
 async function shoot(page, view, inner, scale, warnings, report) {
   await page.evaluate(() => window.__gs.freeze());
   const rows = [];
+  const media = new Map(); // page position -> what was there
+  let videoWait = 15000; // total time spent waiting for videos, across the whole page
   let done = 0;
   for (let target = 0; ; target += view.height) {
     await page.evaluate(scrollTo, target);
@@ -398,14 +423,45 @@ async function shoot(page, view, inner, scale, warnings, report) {
     }
     const isLast = y + view.height >= total - 1;
     await page.evaluate(([a, b]) => window.__gs.pinned(a, b), [target === 0, isLast]);
+    // Give videos that are still downloading a moment to show their first frame (capped for the whole page).
+    if (videoWait > 0 && await page.evaluate(() => window.__gs.media().some((m) => m.loading))) {
+      const t = Date.now();
+      await page.waitForFunction(() => !window.__gs.media().some((m) => m.loading),
+        null, { timeout: Math.min(3000, videoWait), polling: 200 }).catch(() => {});
+      videoWait -= Date.now() - t;
+    }
+    await page.evaluate(() => window.__gs.videosToEnd()).catch(() => {});
+    const seen = await page.evaluate(() => window.__gs.media());
     await sleep(80);
     // Retry once: a heavy frame (WebGL) can stall the first attempt.
     const options = { ...(inner ? { clip: view } : {}), timeout: 15000 };
-    const buffer = await page.screenshot(options).catch(() => sleep(500).then(() => page.screenshot(options)));
-    const png = PNG.sync.read(buffer);
+    let buffer = await page.screenshot(options).catch(() => sleep(500).then(() => page.screenshot(options)));
+    let png = PNG.sync.read(buffer);
+    // Media that failed to load but still shows something (a fallback image behind it) is left alone.
+    // Only the ones that come out as an empty area get a gray placeholder, then the screen is shot again.
+    const shown = { data: png.data, width: png.width, height: png.height, scale };
+    for (const m of seen) if (m.failed && !isBlank(shown, { x: m.x - view.x, y: m.y - view.y, w: m.w, h: m.h })) m.failed = false;
+    const failed = seen.filter((m) => m.failed);
+    if (failed.length) {
+      await page.evaluate((list) => window.__gs.placeholders(list), failed);
+      buffer = await page.screenshot(options).catch(() => buffer);
+      await page.evaluate(() => window.__gs.placeholders([]));
+      png = PNG.sync.read(buffer);
+    }
     const from = Math.max(0, Math.round((done - y) * scale));
     const to = Math.min(png.height, Math.round((total - y) * scale));
     if (to <= from) break;
+    // Only the rows kept from this screen count; clip each item to them.
+    const keptTop = y + from / scale;
+    const keptBottom = y + to / scale;
+    for (const m of seen) {
+      const top = Math.max(y + m.y - view.y, keptTop);
+      const bottom = Math.min(y + m.y - view.y + m.h, keptBottom);
+      if (bottom - top < 80) continue;
+      const item = { kind: m.kind, failed: m.failed, x: m.x - view.x, y: top, w: m.w, h: bottom - top,
+        judge: bottom - top >= Math.min(160, m.h) && bottom - top >= m.h * 0.5 };
+      media.set([item.kind, Math.round(item.x / 10), Math.round(item.y / 10), Math.round(item.w / 10)].join('|'), item);
+    }
     rows.push(png.data.subarray(from * png.width * 4, to * png.width * 4));
     done = y + to / scale;
     report(done / total, 'Capturing page');
@@ -421,7 +477,15 @@ async function shoot(page, view, inner, scale, warnings, report) {
     data.copy(png.data, 0, top * width * 4, (top + h) * width * 4);
     slices.push({ y: top / scale, h: h / scale, data: b64(png) });
   }
-  return { slices, height: height / scale };
+  const pixels = { data, width, height, scale };
+  const items = [...media.values()];
+  return {
+    slices,
+    height: height / scale,
+    pixels,
+    failed: items.filter((m) => m.failed),
+    blank: items.filter((m) => !m.failed && m.judge && isBlank(pixels, m)),
+  };
 }
 
 // One running browser per proxy setting, reused between captures and closed after 10 idle minutes.
@@ -440,7 +504,17 @@ function getBrowser(proxy) {
     ? ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu-rasterization']
     : ['--ignore-gpu-blocklist', '--enable-gpu-rasterization'];
   const options = proxy ? { proxy: { server: proxy, bypass: '<-loopback>' } } : {};
-  const ready = chromium.launch({ ...options, args: gpu }).catch(() => chromium.launch(options));
+  const attempts = [
+    { ...options, channel: 'chrome', args: gpu },
+    { ...options, channel: 'msedge', args: gpu },
+    { ...options, args: gpu },
+    options,
+  ];
+  const ready = attempts.reduce((chain, opts) => chain.catch(() => chromium.launch(opts).then((b) => {
+    b.engine = opts.channel || 'chromium';
+    console.log(`Skrincute: using ${b.engine === 'chromium' ? 'bundled Chromium (MP4 video will not play)' : b.engine}`);
+    return b;
+  })), Promise.reject());
   browsers.set(key, { ready });
   ready.catch(() => browsers.delete(key));
   return ready;
@@ -555,6 +629,22 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
       if (!twin.frames.length) twin.frames = a.frames;
       if (a.rect.y < twin.rect.y) twin.rect = a.rect;
     }
+    // D: an animated element that holds something but shows as a flat area in the screenshot.
+    const blankIds = cards.filter((a) => a.el && a.rect.w >= 60 && a.rect.h >= 40 && isBlank(image.pixels, a.rect, 0));
+    const holds = blankIds.length ? await page.evaluate((ids) => window.__gs.hasContent(ids), blankIds.map((a) => String(a.el))) : [];
+    blankIds.forEach((a, i) => { if (holds[i]) a.notVisible = true; });
+    const where = (list) => [...new Set(list.map((m) => {
+      const s = sections.find((x) => x.n === sectionAt(sections, m.y + m.h / 2));
+      return s ? `“${s.name}”` : `at ${Math.round(m.y)} px`;
+    }))].join(', ');
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    if (image.failed.length) {
+      const videos = image.failed.filter((m) => m.kind === 'video').length;
+      const images = image.failed.length - videos;
+      const what = [videos && plural(videos, 'video'), images && plural(images, 'image')].filter(Boolean).join(' and ');
+      warnings.push(`${what} couldn’t load and ${image.failed.length === 1 ? 'is' : 'are'} shown as gray boxes: ${where(image.failed)}.`);
+    }
+    if (image.blank.length) warnings.push(`Some areas look empty in the screenshot: ${where(image.blank)}.`);
     const ordered = cards.slice(0, MAX_ANIMATIONS * 2).sort((a, b) => a.section - b.section || Math.round(a.rect.y / 40) - Math.round(b.rect.y / 40) || a.rect.x - b.rect.x)
       .slice(0, MAX_ANIMATIONS)
       .map((a, i) => ({ ...a, n: i + 1, description: naming.sentence(a), interaction: naming.interaction(a) }));
@@ -568,6 +658,7 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
       slices: image.slices,
       sections,
       animations: ordered,
+      blank: image.blank.map(({ x, y, w, h }) => ({ x, y, w, h })),
       warnings,
     };
   } catch (error) {
