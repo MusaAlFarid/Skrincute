@@ -205,8 +205,26 @@
 
   const loops = new WeakSet(); // animasi JS tanpa akhir, tidak direkam ulang
 
+  // While the page is being shot, still notice JS motion on screen so the shot waits for it to end.
+  // Something that keeps moving for more than 3 s is a loop and is no longer waited for.
+  const movingSince = new WeakMap();
+  const settling = (records) => {
+    const now = performance.now();
+    for (const r of records) {
+      const el = r.target;
+      if (!(el instanceof Element) || loops.has(el) || quiet.has(el) || el.id === '__gs-shield') continue;
+      const box = el.getBoundingClientRect();
+      if (box.bottom <= 0 || box.top >= innerHeight || box.width * box.height === 0) continue;
+      const since = movingSince.get(el);
+      if (!since || now - since.last > 500) movingSince.set(el, { first: now, last: now });
+      else if (now - since.first > 3000) { loops.add(el); continue; }
+      else since.last = now;
+      lastMutation = now;
+    }
+  };
+
   new MutationObserver((records) => {
-    if (off) return;
+    if (off) return settling(records);
     for (const r of records) {
       const el = r.target;
       if (!(el instanceof Element) || loops.has(el) || el === document.documentElement || el === document.body || el.id === '__gs-shield' || quiet.has(el)) continue;
@@ -348,6 +366,16 @@
         const r = el.getBoundingClientRect();
         if (r.width < 120 || r.height < 80 || r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) continue;
         if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+        // Skip media mostly cut off by a clipping parent: the page itself does not show it there.
+        let vis = { l: r.left, t: r.top, r: r.right, b: r.bottom };
+        for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+          const cs = getComputedStyle(p);
+          if (cs.overflow === 'visible' && cs.clipPath === 'none') continue;
+          const q = p.getBoundingClientRect();
+          vis = { l: Math.max(vis.l, q.left), t: Math.max(vis.t, q.top), r: Math.min(vis.r, q.right), b: Math.min(vis.b, q.bottom) };
+          if (vis.r <= vis.l || vis.b <= vis.t) break;
+        }
+        if (Math.max(0, vis.r - vis.l) * Math.max(0, vis.b - vis.t) < r.width * r.height * 0.5) continue;
         const kind = el.tagName.toLowerCase() === 'img' ? 'image' : el.tagName.toLowerCase();
         const failed = kind === 'video' ? el.readyState < 2 && !el.poster
           : kind === 'image' ? el.complete && el.naturalWidth === 0 && !!el.currentSrc

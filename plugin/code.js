@@ -327,7 +327,7 @@ figma.ui.onmessage = async (message) => {
     const count = await build(message.data);
     figma.ui.postMessage({
       type: 'done',
-      text: `Added to canvas with ${count} animation${count === 1 ? '' : 's'}.`,
+      text: count ? `Added to canvas with ${count} animation${count === 1 ? '' : 's'}.` : 'Screenshot added to canvas.',
       warnings: message.data.warnings || [],
     });
   } catch (error) {

@@ -484,7 +484,8 @@ async function shoot(page, view, inner, scale, warnings, report) {
     height: height / scale,
     pixels,
     failed: items.filter((m) => m.failed),
-    blank: items.filter((m) => !m.failed && m.judge && isBlank(pixels, m)),
+    // Loaded images can be faint on purpose; an empty video or canvas means it did not render.
+    blank: items.filter((m) => !m.failed && m.judge && m.kind !== 'image' && isBlank(pixels, m)),
   };
 }
 
@@ -492,12 +493,14 @@ async function shoot(page, view, inner, scale, warnings, report) {
 const browsers = new Map();
 const IDLE = 10 * 60 * 1000;
 
-function getBrowser(proxy) {
-  const key = proxy || '';
+// Two kinds: 'fast' is the bundled Chromium (quick screenshots, no MP4 video);
+// 'video' is the installed Chrome or Edge, which plays MP4 but takes ~1 s per screenshot on busy pages.
+function getBrowser(proxy, kind = 'fast') {
+  const key = (proxy || '') + '|' + kind;
   const known = browsers.get(key);
   if (known) {
     clearTimeout(known.timer);
-    return known.ready.then((b) => (b.isConnected() ? b : (browsers.delete(key), getBrowser(proxy))));
+    return known.ready.then((b) => (b.isConnected() ? b : (browsers.delete(key), getBrowser(proxy, kind))));
   }
   // Use the real graphics card: WebGL-heavy pages run ~8x faster than on the software renderer.
   const gpu = process.platform === 'win32'
@@ -505,14 +508,13 @@ function getBrowser(proxy) {
     : ['--ignore-gpu-blocklist', '--enable-gpu-rasterization'];
   const options = proxy ? { proxy: { server: proxy, bypass: '<-loopback>' } } : {};
   const attempts = [
-    { ...options, channel: 'chrome', args: gpu },
-    { ...options, channel: 'msedge', args: gpu },
+    ...(kind === 'video' ? [{ ...options, channel: 'chrome', args: gpu }, { ...options, channel: 'msedge', args: gpu }] : []),
     { ...options, args: gpu },
     options,
   ];
   const ready = attempts.reduce((chain, opts) => chain.catch(() => chromium.launch(opts).then((b) => {
     b.engine = opts.channel || 'chromium';
-    console.log(`Skrincute: using ${b.engine === 'chromium' ? 'bundled Chromium (MP4 video will not play)' : b.engine}`);
+    if (kind === 'video') console.log(`Skrincute: page has video, using ${b.engine === 'chromium' ? 'bundled Chromium (no Chrome or Edge found; MP4 video will not play)' : b.engine}`);
     return b;
   })), Promise.reject());
   browsers.set(key, { ready });
@@ -520,12 +522,13 @@ function getBrowser(proxy) {
   return ready;
 }
 
-function idleLater(proxy) {
-  const entry = browsers.get(proxy || '');
+function idleLater(proxy, kind) {
+  const key = (proxy || '') + '|' + kind;
+  const entry = browsers.get(key);
   if (!entry) return;
   clearTimeout(entry.timer);
   entry.timer = setTimeout(() => {
-    browsers.delete(proxy || '');
+    browsers.delete(key);
     entry.ready.then((b) => b.close()).catch(() => {});
   }, IDLE);
   entry.timer.unref();
@@ -555,12 +558,15 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
   scale = scale === 2 ? 2 : 1;
   width = Math.min(Math.max(Math.round(width) || 1440, 320), MAX_IMAGE / scale);
   const height = width < 600 ? 844 : 900;
-  const browser = await getBrowser(proxy);
   // Stopping closes the browser at once, so whatever step is running fails right away.
   let context = null;
+  const used = new Set();
   const onAbort = () => { if (context) context.close().catch(() => {}); };
   if (signal) signal.addEventListener('abort', onAbort, { once: true });
-  try {
+  const open = async (kind) => {
+    used.add(kind);
+    const browser = await getBrowser(proxy, kind);
+    if (context) await context.close().catch(() => {});
     context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale });
     if (signal && signal.aborted) throw stopped();
     await context.addInitScript({ path: path.join(__dirname, 'recorder.js') });
@@ -580,6 +586,14 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
       return !covering;
     }, null, { timeout: 20000, polling: 250 }).catch(() => {});
     await sleep(500);
+    return { page, browser };
+  };
+  try {
+    let { page } = await open('fast');
+    // The bundled Chromium cannot play MP4 (H.264). If the page has video, reopen it in Chrome or Edge.
+    if (await page.evaluate(() => !!document.querySelector('video')).catch(() => false)) {
+      ({ page } = await open('video'));
+    }
     const warnings = [];
     const inner = await page.evaluate(findScroller);
     const view = inner || { x: 0, y: 0, width, height };
@@ -666,7 +680,7 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
   } finally {
     if (signal) signal.removeEventListener('abort', onAbort);
     if (context) await context.close().catch(() => {});
-    idleLater(proxy);
+    for (const kind of used) idleLater(proxy, kind);
   }
 }
 
