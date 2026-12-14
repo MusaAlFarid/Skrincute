@@ -93,6 +93,8 @@ async function main() {
   assert(!JSON.stringify(data.animations).includes('undefined'), 'no undefined');
   assert(data.animations.every((a) => /^[A-Z0-9].*\.$/.test(a.description) && !/div\.|span\./.test(a.description)), 'description');
   console.log(data.animations.map((a) => a.description).join('\n'));
+  for (const a of data.animations) assert(a.interaction && a.interaction.label && a.description, 'interaction for ' + a.title);
+  console.log(data.animations.map((a) => `${a.title} → ${a.interaction.label}`).join(' | '));
   const titles = data.animations.map((a) => a.title);
   for (const wanted of ['Fade up', 'Scroll stack card', 'Horizontal scroll', 'Tab switch', 'Text reveal'])
     assert(titles.some((title) => title.startsWith(wanted)), 'tidak ada: ' + wanted);

@@ -6,26 +6,27 @@ const naming = require('./names');
 const scan = require('./page-scan');
 
 const MAX_IMAGE = 4096;    // batas gambar Figma per sisi
-const MAX_HEIGHT = 20000;  // tinggi halaman maksimum (px CSS)
-const MAX_ANIMATIONS = 40;
+const MAX_HEIGHT = 50000;  // tinggi halaman maksimum (px CSS)
+const MAX_ANIMATIONS = 60;
+const RECORD_BUDGET = 150000; // ms for the animation-recording scroll
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const b64 = (png) => PNG.sync.write(png).toString('base64');
 
-function crop(png, x, y, w, h) {
-  const x0 = Math.max(0, Math.floor(x));
-  const y0 = Math.max(0, Math.floor(y));
-  const x1 = Math.min(png.width, Math.ceil(x + w));
-  const y1 = Math.min(png.height, Math.ceil(y + h));
-  if (x1 - x0 < 2 || y1 - y0 < 2) return null;
-  const out = new PNG({ width: x1 - x0, height: y1 - y0 });
-  PNG.bitblt(png, out, x0, y0, out.width, out.height, 0, 0);
-  return out;
-}
-
 const frame = (label, png) => ({ label, data: b64(png), w: png.width, h: png.height });
 
 // Screenshot just one area of the screen (CSS px). Size comes from the PNG header, no decoding.
+// The area to photograph for an element across its states: padded, and never smaller than 240 x 140.
+function frameBox(rects) {
+  let x = Math.min(...rects.map((r) => r.x)) - 8;
+  let y = Math.min(...rects.map((r) => r.y)) - 8;
+  let w = Math.max(...rects.map((r) => r.x + r.w)) + 8 - x;
+  let h = Math.max(...rects.map((r) => r.y + r.h)) + 8 - y;
+  if (w < 240) { x -= (240 - w) / 2; w = 240; }
+  if (h < 140) { y -= (140 - h) / 2; h = 140; }
+  return { x, y, w, h };
+}
+
 async function shotOf(page, label, x, y, w, h) {
   const view = page.viewportSize();
   const x0 = Math.max(0, x);
@@ -33,18 +34,18 @@ async function shotOf(page, label, x, y, w, h) {
   const x1 = Math.min(view.width, x + w);
   const y1 = Math.min(view.height, y + h);
   if (x1 - x0 < 2 || y1 - y0 < 2) return null;
-  const buffer = await page.screenshot({ clip: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } });
+  const buffer = await page.screenshot({ clip: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, timeout: 4000 }).catch(() => null);
+  if (!buffer) return null;
   return { label, data: buffer.toString('base64'), w: buffer.readUInt32BE(16), h: buffer.readUInt32BE(20) };
 }
 
-// Tunggu halaman diam. onShot dipanggil selama masih ada animasi JavaScript.
-async function settle(page, { onShot, max = 5000 } = {}) {
+// Wait until the page is still (no style changes, no images loading).
+async function settle(page, { max = 5000 } = {}) {
   const until = Date.now() + max;
   await sleep(120);
   while (Date.now() < until) {
     const s = await page.evaluate(() => window.__gs.state());
     if (!s.busy && !s.loading) return;
-    if (onShot && s.busy) await onShot(s.now);
     await sleep(60);
   }
 }
@@ -94,10 +95,7 @@ async function record(page, view, scale, warnings, report) {
         for (const [, p] of steps) rects.push(await page.evaluate(([id, q]) => window.__gs.seek(id, q), [item.id, p]));
         const all = rects.filter(Boolean);
         if (all.length) {
-          const x = Math.min(...all.map((r) => r.x)) - 8;
-          const y = Math.min(...all.map((r) => r.y)) - 8;
-          const w = Math.max(...all.map((r) => r.x + r.w)) + 8 - x;
-          const h = Math.max(...all.map((r) => r.y + r.h)) + 8 - y;
+          const { x, y, w, h } = frameBox(all);
           for (const [name, p] of steps) {
             await page.evaluate(([id, q]) => window.__gs.seek(id, q), [item.id, p]);
             const shot = await shotOf(page, name, x, y, w, h);
@@ -111,27 +109,46 @@ async function record(page, view, scale, warnings, report) {
     if (items.length) await page.evaluate(() => window.__gs.release());
   }
 
-  const shots = [];
-  const onShot = async (now) => {
-    if (shots.length < 40) shots.push({ t: now, buffer: await page.screenshot() });
-  };
+  // Photograph a JS-animated element in its start, middle and end states.
+  // Returns null when it is off screen right now (it is tried again as the page scrolls).
+  async function poseFrames(item) {
+    const samples = item.samples;
+    const at = (t) => samples.reduce((p, q) => (Math.abs(q.t - t) < Math.abs(p.t - t) ? q : p));
+    const steps = [['start', samples[0]], ['middle', at(item.duration / 2)], ['end', samples[samples.length - 1]]];
+    const frames = [];
+    try {
+      const rects = [];
+      for (const [, v] of steps) rects.push(await page.evaluate(([id, q]) => window.__gs.pose(id, q), [item.id, v]));
+      const all = rects.filter((r) => r && r.w > 0 && r.h > 0);
+      if (!all.length) return frames; // hidden element: nothing to photograph
+      const { x, y, w, h } = frameBox(all);
+      if (y + h < 0 || y > view.height) return null;
+      for (const [name, v] of steps) {
+        await page.evaluate(([id, q]) => window.__gs.pose(id, q), [item.id, v]);
+        const shot = await shotOf(page, name, x, y, w, h);
+        if (shot) frames.push(shot);
+      }
+    } finally {
+      await page.evaluate(() => window.__gs.unpose());
+    }
+    return frames;
+  }
+  const waiting = []; // JS animations that played off screen
+
+  async function retryWaiting() {
+    const top = (await page.evaluate(metrics)).y;
+    for (let i = waiting.length - 1; i >= 0; i--) {
+      const r = waiting[i].item.rect;
+      if (r.y + r.h < top || r.y > top + view.height) continue; // not on screen yet
+      const frames = await poseFrames(waiting[i].item);
+      if (frames) { waiting[i].entry.frames = frames; waiting.splice(i, 1); }
+    }
+  }
 
   async function drainJs() {
     for (const item of await page.evaluate(() => window.__gs.takeJs())) {
-      const scrollY = (await page.evaluate(metrics)).y;
       const { props, easing: curve } = easing.describe(item.samples, item.duration);
-      const frames = [];
-      const inside = shots.filter((s) => s.t >= item.start - 100 && s.t <= item.end + 400);
-      if (inside.length) {
-        const pick = (t) => inside.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
-        const steps = [['start', item.start], ['middle', (item.start + item.end) / 2], ['end', item.end + 200]];
-        for (const [name, t] of steps) {
-          const r = item.rect;
-          const shot = crop(PNG.sync.read(pick(t).buffer),
-            (r.x - 8) * scale, (r.y - scrollY + view.y - 8) * scale, (r.w + 16) * scale, (r.h + 16) * scale);
-          if (shot) frames.push(frame(name, shot));
-        }
-      }
+      const frames = item.samples.length > 1 ? await poseFrames(item) : [];
       found.push({
         ...item,
         samples: undefined,
@@ -141,35 +158,49 @@ async function record(page, view, scale, warnings, report) {
         iterations: item.looping ? 'infinite' : 1,
         estimated: true,
         props,
-        frames,
+        frames: frames || [],
       });
+      if (!frames && waiting.length < 200) waiting.push({ item, entry: found[found.length - 1] });
     }
   }
 
   // Animasi yang jalan saat halaman dibuka.
-  await settle(page, { onShot, max: 3000 });
+  await page.evaluate(() => window.__gs.shield(true));
+  await settle(page, { max: 3000 });
   await drainCss();
   await drainJs();
   for (const item of found) item.trigger = 'On page load';
 
   await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
   const step = Math.round(view.height * 0.75);
+  const deadline = Date.now() + RECORD_BUDGET;
   let last = -1;
   for (let i = 0; i < Math.ceil(MAX_HEIGHT / step); i++) {
-    shots.length = 0;
+    if (Date.now() > deadline) {
+      warnings.push(`This page is very heavy; animations below the point reached in ${RECORD_BUDGET / 60000} minutes were not recorded.`);
+      break;
+    }
     const before = found.length;
     await page.mouse.wheel(0, step); // wheel asli: tembus smooth scroll
     await sleep(30);
     await drainCss();
-    await settle(page, { onShot });
+    await settle(page);
     await drainCss();
     await drainJs();
+    await retryWaiting();
     const { y, total } = await page.evaluate(metrics);
     report(y / Math.max(1, Math.min(total, MAX_HEIGHT) - view.height), 'Recording animations');
     for (const item of found.slice(before)) item.trigger = `On scroll (≈ ${Math.round(y)} px)`;
     if (Math.abs(y - last) < 2) break;
     last = y;
   }
+  for (const w of [...waiting].sort((p, q) => p.item.rect.y - q.item.rect.y)) {
+    if (!waiting.includes(w)) continue;
+    await page.evaluate(scrollTo, Math.max(0, w.item.rect.y - view.height / 3));
+    await sleep(250);
+    await retryWaiting();
+  }
+  await page.evaluate(() => window.__gs.shield(false));
   if (found.length > MAX_ANIMATIONS * 3) warnings.push('Too many animations; some were not captured.');
   return found;
 }
@@ -191,7 +222,8 @@ async function recordEffects(page, view, report) {
         await el.evaluate((node, q) => node.scrollTo({ left: (node.scrollWidth - node.clientWidth) * q, behavior: 'instant' }), p);
         await sleep(300);
         await page.evaluate(() => window.__gs.freeze());
-        frames.push({ ...show(PNG.sync.read(await el.screenshot())), label });
+        const buffer = await el.screenshot({ timeout: 8000 }).catch(() => null);
+        if (buffer) frames.push({ ...show(PNG.sync.read(buffer)), label });
       }
       await el.evaluate((node) => node.scrollTo({ left: 0, behavior: 'instant' }));
     } else {
@@ -202,7 +234,8 @@ async function recordEffects(page, view, report) {
         await sleep(500);
         await page.evaluate(() => window.__gs.freeze());
         probes.push(await page.evaluate(scan.probeEffect, fx.i));
-        frames.push({ ...show(PNG.sync.read(await page.screenshot())), label: Math.round(p * 100) + '%' });
+        const buffer = await page.screenshot({ timeout: 8000 }).catch(() => null);
+        if (buffer) frames.push({ ...show(PNG.sync.read(buffer)), label: Math.round(p * 100) + '%' });
       }
     }
     const varies = (key, min) => probes.length && probes[0].some((first, k) => {
@@ -255,7 +288,8 @@ async function recordTabs(page, view, report) {
       }, g.i);
       await sleep(700);
       await page.evaluate(() => window.__gs.freeze());
-      if (clip.width > 1 && clip.height > 1) frames.push({ ...show(PNG.sync.read(await page.screenshot({ clip }))), label });
+      const buffer = clip.width > 1 && clip.height > 1 ? await page.screenshot({ clip, timeout: 8000 }).catch(() => null) : null;
+      if (buffer) frames.push({ ...show(PNG.sync.read(buffer)), label });
     }
     if (frames.length < 2) continue;
     results.push({
@@ -270,11 +304,34 @@ async function recordTabs(page, view, report) {
 const sectionAt = (sections, y) => sections.reduce((found, s) => (s.y <= y ? s.n : found), sections.length ? sections[0].n : 0);
 
 // Animasi yang sama (mis. 6 kartu muncul bergiliran) dijadikan satu kartu.
+const isCover = (a) => a.kind === 'js' && a.props.some((p) => p.prop === 'scale' && +p.to < 0.05) &&
+  !a.props.some((p) => p.prop === 'opacity');
+
+function dropEchoes(found) {
+  const css = found.filter((a) => a.kind !== 'js');
+  return found.filter((a) => a.kind !== 'js' || !css.some((c) => c.el === a.el &&
+    a.props.every((p) => c.props.some((q) => q.prop === p.prop))));
+}
+
+function mergeCovers(found) {
+  const near = (a, b) => a.rect.y < b.rect.y + b.rect.h + 40 && b.rect.y < a.rect.y + a.rect.h + 40;
+  return found.filter((cover) => {
+    if (!isCover(cover)) return true;
+    const reveals = (o) => o.props.some((p) => /clip/i.test(p.prop)) || o.isText || !!(o.who && o.who.context) ||
+      o.props.some((p) => p.prop === 'opacity' && +p.to > +p.from);
+    const partner = found.find((o) => o !== cover && o.kind === 'js' && !isCover(o) && reveals(o) &&
+      cover.start < o.end + 150 && o.start < cover.end + 150 && near(o, cover));
+    if (!partner) return true;
+    partner.cover = true;
+    return false;
+  });
+}
+
 function group(found) {
   // Beberapa properti pada satu elemen (mis. opacity + transform) = satu animasi.
   const merged = new Map();
   for (const a of found) {
-    const key = JSON.stringify([a.el, a.kind, a.kind === 'css-transition' ? '' : a.name, a.duration, a.delay, a.easing, a.trigger]);
+    const key = JSON.stringify([a.el, a.kind, a.kind === 'js' ? a.name : '', a.duration, a.delay, a.easing, a.trigger]);
     const m = merged.get(key);
     if (!m) merged.set(key, { ...a, props: [...a.props] });
     else m.props.push(...a.props.filter((p) => !m.props.some((q) => q.prop === p.prop)));
@@ -282,7 +339,9 @@ function group(found) {
   const map = new Map();
   for (const a of merged.values()) {
     if (a.kind === 'css-transition') a.name = a.props.map((p) => p.prop).sort().join(' + ');
-    const key = JSON.stringify([a.section, a.isText, a.kind, a.name, a.duration, a.easing, a.iterations, a.props.map((p) => p.prop).sort()]);
+    const js = a.kind === 'js';
+    const key = JSON.stringify([a.section, a.isText, a.kind, a.name, js ? Math.round(a.duration / 100) : a.duration,
+      js ? '' : a.easing, a.iterations, a.props.map((p) => p.prop).sort(), !!a.cover]);
     const g = map.get(key);
     if (g) {
       if (!g.frames.length) g.frames = a.frames;
@@ -295,7 +354,7 @@ function group(found) {
   }
   return [...map.values()]
     .sort((a, b) => a.rect.y - b.rect.y)
-    .slice(0, MAX_ANIMATIONS)
+    .slice(0, MAX_ANIMATIONS * 2)
     .map((g) => ({
       section: g.section,
       isText: g.isText,
@@ -303,10 +362,12 @@ function group(found) {
       hasSpace: g.hasSpace,
       clipped: g.clipped,
       scrollLinked: g.scrollLinked,
+      cover: !!g.cover,
+      fixed: !!g.fixed,
+      who: g.who,
       kind: g.kind,
       name: g.name,
       selector: g.selector,
-      who: g.who,
       count: g.elements.size,
       rect: g.rect,
       trigger: g.scrollLinked ? 'Scroll position (scrubbed)' : g.trigger,
@@ -338,7 +399,10 @@ async function shoot(page, view, inner, scale, warnings, report) {
     const isLast = y + view.height >= total - 1;
     await page.evaluate(([a, b]) => window.__gs.pinned(a, b), [target === 0, isLast]);
     await sleep(80);
-    const png = PNG.sync.read(await page.screenshot(inner ? { clip: view } : {}));
+    // Retry once: a heavy frame (WebGL) can stall the first attempt.
+    const options = { ...(inner ? { clip: view } : {}), timeout: 15000 };
+    const buffer = await page.screenshot(options).catch(() => sleep(500).then(() => page.screenshot(options)));
+    const png = PNG.sync.read(buffer);
     const from = Math.max(0, Math.round((done - y) * scale));
     const to = Math.min(png.height, Math.round((total - y) * scale));
     if (to <= from) break;
@@ -371,7 +435,12 @@ function getBrowser(proxy) {
     clearTimeout(known.timer);
     return known.ready.then((b) => (b.isConnected() ? b : (browsers.delete(key), getBrowser(proxy))));
   }
-  const ready = chromium.launch(proxy ? { proxy: { server: proxy, bypass: '<-loopback>' } } : {});
+  // Use the real graphics card: WebGL-heavy pages run ~8x faster than on the software renderer.
+  const gpu = process.platform === 'win32'
+    ? ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu-rasterization']
+    : ['--ignore-gpu-blocklist', '--enable-gpu-rasterization'];
+  const options = proxy ? { proxy: { server: proxy, bypass: '<-loopback>' } } : {};
+  const ready = chromium.launch({ ...options, args: gpu }).catch(() => chromium.launch(options));
   browsers.set(key, { ready });
   ready.catch(() => browsers.delete(key));
   return ready;
@@ -426,6 +495,17 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
     const response = await page.goto(url, { waitUntil: 'load', timeout: 30000 });
     if (response && response.status() >= 400) throw new Error(`The page responded with status ${response.status()}`);
     await page.addStyleTag({ content: '::-webkit-scrollbar{display:none} html{scroll-behavior:auto!important}' }).catch(() => {});
+    report(8, 'Waiting for the page to finish loading');
+    await page.waitForFunction(() => {
+      const covering = [...document.querySelectorAll('[class*="loader" i], [class*="preload" i], [id*="loader" i], [id*="preload" i], [class*="loading" i]')]
+        .some((el) => {
+          const cs = getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.05 && r.width * r.height > innerWidth * innerHeight * 0.5;
+        });
+      return !covering;
+    }, null, { timeout: 20000, polling: 250 }).catch(() => {});
+    await sleep(500);
     const warnings = [];
     const inner = await page.evaluate(findScroller);
     const view = inner || { x: 0, y: 0, width, height };
@@ -434,7 +514,7 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
     let found = animations ? await record(page, view, scale, warnings, range(12, 55)) : [];
     const effects = animations && !inner ? await recordEffects(page, view, range(55, 65)) : [];
     // Gerak di dalam efek scroll sudah diwakili kartu efeknya.
-    found = found.filter((a) => a.kind !== 'js' ||
+    found = mergeCovers(dropEchoes(found)).filter((a) => a.kind !== 'js' ||
       !effects.some((e) => e.fx.type !== 'swipe' && a.rect.y >= e.fx.top && a.rect.y < e.fx.top + e.fx.height));
     const collapsed = [];
     for (const e of effects) {
@@ -445,7 +525,7 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
     const image = await shoot(page, view, !!inner, scale, warnings, range(animations ? 65 : 12, 88));
 
     await page.evaluate(scrollTo, 0);
-    const sections = inner ? [] : (await page.evaluate(scan.findSections)).filter((s) => s.y < image.height);
+    const sections = (await page.evaluate(scan.findSections)).filter((s) => s.y < image.height);
     const tabs = animations && !inner ? await recordTabs(page, view, range(88, 95)) : [];
 
     // Posisi yang diukur sebelum section dipendekkan digeser mengikuti hasil screenshot.
@@ -462,8 +542,22 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
       ...group(found.map(moved)),
       ...effects.map(({ fx, ...e }) => moved(e)),
       ...tabs.map((t) => ({ ...t, section: sectionAt(sections, t.rect.y + Math.min(t.rect.h, view.height) / 2) })),
-    ].sort((a, b) => a.section - b.section || a.rect.y - b.rect.y)
-      .map((a, i) => ({ ...a, n: i + 1, description: naming.sentence(a) }));
+    ];
+    const cards = [];
+    for (const a of all) {
+      const key = (b) => [b.section, b.title, b.kind === 'js' ? 'js' : 'css', b.iterations,
+        (b.who && b.who.context) || Math.round(b.rect.y / 30)].join('|');
+      const twin = a.kind !== 'scroll' && a.kind !== 'tabs' && cards.find((b) => b.kind !== 'scroll' && b.kind !== 'tabs' && key(b) === key(a));
+      if (!twin) { cards.push(a); continue; }
+      twin.count += a.count;
+      twin.durationMax = Math.max(twin.durationMax || twin.duration || 0, a.duration || 0);
+      twin.duration = Math.min(twin.duration || a.duration, a.duration || twin.duration);
+      if (!twin.frames.length) twin.frames = a.frames;
+      if (a.rect.y < twin.rect.y) twin.rect = a.rect;
+    }
+    const ordered = cards.slice(0, MAX_ANIMATIONS * 2).sort((a, b) => a.section - b.section || Math.round(a.rect.y / 40) - Math.round(b.rect.y / 40) || a.rect.x - b.rect.x)
+      .slice(0, MAX_ANIMATIONS)
+      .map((a, i) => ({ ...a, n: i + 1, description: naming.sentence(a), interaction: naming.interaction(a) }));
     report(96, 'Sending result');
     return {
       title: await page.title(),
@@ -473,7 +567,7 @@ async function capture({ url, width = 1440, scale = 1, animations = true }, { pr
       scale,
       slices: image.slices,
       sections,
-      animations: all,
+      animations: ordered,
       warnings,
     };
   } catch (error) {

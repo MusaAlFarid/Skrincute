@@ -1,16 +1,30 @@
 // Fungsi yang dijalankan di dalam halaman (lewat page.evaluate); masing-masing harus berdiri sendiri.
 
 function findSections() {
-  const docHeight = document.scrollingElement.scrollHeight;
+  const scroller = window.__gsScroller;
+  const docHeight = scroller ? scroller.scrollHeight : document.scrollingElement.scrollHeight;
+  const pageY = (r) => (scroller ? r.top - scroller.getBoundingClientRect().top + scroller.scrollTop : r.top + scrollY);
   const blocks = [];
+  // Layers stuck to the screen (navbar, loaders, WebGL backgrounds) are not page sections.
+  const floating = (el) => {
+    for (let node = el; node && node !== document.body; node = node.parentElement) {
+      const p = getComputedStyle(node).position;
+      if (p === 'fixed' || p === 'absolute') return true;
+    }
+    return false;
+  };
+  const empty = (el) => {
+    const cs = getComputedStyle(el);
+    const painted = cs.backgroundImage !== 'none' || !/rgba\(0, 0, 0, 0\)|transparent/.test(cs.backgroundColor);
+    return !painted && !el.innerText.trim() && !el.querySelector('img,picture,video,canvas,svg,iframe');
+  };
   const usable = (el) => {
     const r = el.getBoundingClientRect();
-    const min = /^(HEADER|NAV|FOOTER)$/.test(el.tagName) ? 40 : 80;
-    return r.width >= innerWidth * 0.5 && r.height >= min && getComputedStyle(el).position !== 'fixed';
+    return r.width >= innerWidth * 0.5 && r.height >= 120 && getComputedStyle(el).display !== 'none' && !floating(el) && !empty(el);
   };
   const walk = (node, depth) => {
     for (const el of node.children) {
-      if (/^(SCRIPT|STYLE|NOSCRIPT)$/.test(el.tagName)) continue;
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName)) continue;
       const inner = [...el.children].filter(usable);
       const wrapper = el.tagName === 'MAIN' || !usable(el) ||
         (el.getBoundingClientRect().height > Math.max(innerHeight * 2, docHeight * 0.6) && inner.length > 1) ||
@@ -19,34 +33,86 @@ function findSections() {
       else if (usable(el)) blocks.push(el);
     }
   };
-  walk(document.body, 0);
-  // Navbar yang menempel tidak ikut alur halaman.
-  for (const el of document.querySelectorAll('header, nav')) {
-    const r = el.getBoundingClientRect();
-    if (getComputedStyle(el).position === 'fixed' && r.height >= 40 && r.width >= innerWidth * 0.5 && !blocks.some((b) => b.contains(el)))
-      blocks.unshift(el);
-  }
+  walk(scroller || document.body, 0);
 
-  const KEYWORDS = [['hero', 'Hero'], ['pricing|harga', 'Pricing'], ['faq', 'FAQ'], ['testimon|review', 'Testimonial'],
-    ['feature|fitur', 'Features'], ['about|tentang', 'About'], ['contact|kontak', 'Contact'], ['cta', 'CTA'],
-    ['gallery|galeri|portfolio', 'Gallery'], ['blog|news', 'Blog'], ['team', 'Team'], ['footer', 'Footer'], ['navbar|\\bnav\\b', 'Navbar']];
-  const short = (s) => s.trim().split('\n')[0].replace(/\s+/g, ' ').slice(0, 48);
-  return blocks.slice(0, 30)
-    .map((el) => {
-      const r = el.getBoundingClientRect();
-      const hint = `${el.id} ${typeof el.className === 'string' ? el.className : ''}`.toLowerCase();
-      let kind = el.tagName === 'FOOTER' ? 'Footer' : /^(HEADER|NAV)$/.test(el.tagName) && r.height < 200 ? 'Navbar'
-        : (KEYWORDS.find(([pattern]) => new RegExp(pattern).test(hint)) || [])[1];
-      if (!kind && el.querySelector('h1')) kind = 'Hero';
-      const heading = el.querySelector('h1, h2, h3');
-      const fallback = el.getAttribute('aria-label') || el.dataset.section || el.id ||
-        (typeof el.className === 'string' ? el.className.trim().split(/\s+/)[0] : '');
-      let title = short((heading && heading.innerText) || '') || (kind ? '' : short(fallback.replace(/[-_]+/g, ' ')));
-      const name = kind && title ? `${kind} — ${title}` : kind || title || 'Section';
-      return { name, y: Math.max(0, r.top + scrollY), h: r.height };
-    })
-    .sort((a, b) => a.y - b.y)
-    .map((s, i) => ({ ...s, n: i + 1 }));
+  const KEYWORDS = [['hero', 'Hero'], ['pricing|harga', 'Pricing'], ['faq', 'FAQ'], ['testimon|review', 'Testimonials'],
+    ['feature|fitur', 'Features'], ['about|tentang', 'About'], ['contact|kontak', 'Contact'], ['cta', 'Call to action'],
+    ['gallery|galeri|portfolio', 'Gallery'], ['blog|news', 'Blog'], ['team', 'Team'], ['partner|sponsor|logo', 'Partners'],
+    ['social|instagram', 'Social'], ['footer', 'Footer']];
+  const clean = (text) => text.replace(/\s+/g, ' ').trim();
+  const words = (text) => (text.match(/[\p{L}\p{N}]{2,}/gu) || []).length;
+  const title = (el) => {
+    for (const h of el.querySelectorAll('h1, h2, h3, [role=heading]')) {
+      const t = clean(h.innerText || '');
+      if (t.length >= 3 && words(t) >= 1) return t.length > 48 ? t.slice(0, 46).trimEnd() + '…' : t;
+    }
+    return '';
+  };
+  const kindOf = (el, index) => {
+    if (el.tagName === 'FOOTER') return 'Footer';
+    const hint = `${el.id} ${typeof el.className === 'string' ? el.className : ''} ${el.getAttribute('aria-label') || ''}`.toLowerCase();
+    const match = KEYWORDS.find(([pattern]) => new RegExp(pattern).test(hint));
+    if (match) return match[1];
+    return index === 0 ? 'Hero' : '';
+  };
+
+  // Every visible text on the page with its size, to name sections by their most prominent words.
+  const fixedUp = (el) => {
+    for (let node = el; node && node !== document.body; node = node.parentElement) {
+      if (getComputedStyle(node).position === 'fixed') return true;
+    }
+    return false;
+  };
+  const texts = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const value = clean(node.nodeValue || '');
+    const parent = node.parentElement;
+    if (value.length < 2 || !parent || /^(SCRIPT|STYLE|NOSCRIPT|BUTTON|A|LABEL|OPTION)$/.test(parent.tagName)) continue;
+    const cs = getComputedStyle(parent);
+    if (cs.visibility === 'hidden' || +cs.opacity === 0 || fixedUp(parent)) continue;
+    const r = parent.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    texts.push({ y: pageY(r), size: parseFloat(cs.fontSize) || 0, value });
+  }
+  const prominent = (y0, y1) => {
+    const inside = texts.filter((t) => t.y >= y0 && t.y < y1);
+    if (!inside.length) return '';
+    const max = Math.max(...inside.map((t) => t.size));
+    if (max < 18) return '';
+    const parts = [];
+    for (const t of inside) if (t.size >= max * 0.9 && !parts.includes(t.value)) parts.push(t.value);
+    const joined = clean(parts.join(' '));
+    if (words(joined) < 1) return '';
+    return joined.length > 48 ? joined.slice(0, 46).replace(/\s+\S*$/, '').trimEnd() + '…' : joined;
+  };
+
+  const found = [];
+  for (const el of blocks) {
+    const r = el.getBoundingClientRect();
+    const y = Math.max(0, pageY(r));
+    const twin = found.find((f) => Math.abs(f.y - y) < 40);
+    if (twin) { if (r.height > twin.h) Object.assign(twin, { el, h: r.height }); continue; }
+    found.push({ el, y, h: r.height });
+  }
+  found.sort((a, b) => a.y - b.y);
+  // Sections run edge to edge: each ends where the next begins; a big gap becomes a section of its own.
+  const sections = [];
+  let cursor = 0;
+  for (const f of found) {
+    if (f.y - cursor > 200) sections.push({ el: null, y: cursor });
+    sections.push({ el: f.el, y: f.y });
+    cursor = Math.max(cursor, f.y + f.h);
+  }
+  if (docHeight - cursor > 200) sections.push({ el: null, y: cursor });
+  if (!sections.length || sections[0].y > 0) sections.unshift({ el: null, y: 0 });
+  return sections.slice(0, 30).map((s, i, all) => {
+    const bottom = i + 1 < all.length ? all[i + 1].y : docHeight;
+    const kind = s.el ? kindOf(s.el, i) : i === 0 ? 'Hero' : '';
+    const t = prominent(s.y, bottom) || (s.el && title(s.el)) || "";
+    const name = kind && t ? `${kind} — ${t}` : kind || t || `Section ${i + 1}`;
+    return { n: i + 1, name, y: s.y, h: bottom - s.y };
+  });
 }
 
 // Efek yang digerakkan scroll: kartu menumpuk, section yang ditahan, dan geser horizontal.

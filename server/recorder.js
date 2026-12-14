@@ -7,6 +7,9 @@
   const queue = [];         // animasi CSS/WAAPI baru, menunggu dipotret
   const watch = new Map();  // elemen yang style-nya diubah JavaScript
   const jsDone = [];
+  const jsElements = new Map(); // id -> element, for posing
+  const posed = new Map();      // element -> original inline style
+  const quiet = new WeakSet();  // elements we are changing ourselves
   const hidden = [];
   let nextId = 1;
   const elementIds = new WeakMap();
@@ -82,6 +85,12 @@
     clipped: !!el.parentElement && /hidden|clip/.test(getComputedStyle(el.parentElement).overflowY),
   });
 
+  const isFixed = (el) => {
+    for (let node = el; node && node !== document.body; node = node.parentElement) {
+      if (getComputedStyle(node).position === 'fixed') return true;
+    }
+    return false;
+  };
   const pageRect = (el) => {
     const r = el.getBoundingClientRect();
     const o = scrollOffset();
@@ -114,6 +123,7 @@
         name: a.animationName || a.transitionProperty || a.id || '',
         selector: label(effect.target, effect.pseudoElement),
         who: who(effect.target),
+        fixed: isFixed(effect.target),
         ...textInfo(effect.target),
         rect: pageRect(effect.target),
         duration: onClock && typeof timing.duration === 'number' ? Math.round(timing.duration) : null,
@@ -153,13 +163,16 @@
     const s = w.samples;
     const duration = w.lastChange - w.start;
     if (duration < 80 || !s.some((p) => differs(p.v, s[0].v))) return;
+    const id = nextId++;
+    jsElements.set(id, el);
     jsDone.push({
-      id: nextId++,
+      id,
       el: String(elementId(el)),
       kind: 'js',
       name: '',
       selector: label(el),
       who: who(el),
+      fixed: isFixed(el),
       ...textInfo(el),
       rect: pageRect(el),
       start: w.start,
@@ -192,7 +205,7 @@
     if (off) return;
     for (const r of records) {
       const el = r.target;
-      if (!(el instanceof Element) || loops.has(el) || el === document.documentElement || el === document.body) continue;
+      if (!(el instanceof Element) || loops.has(el) || el === document.documentElement || el === document.body || el.id === '__gs-shield' || quiet.has(el)) continue;
       lastMutation = performance.now();
       if (watch.has(el) || el.getAnimations().length) continue;
       const now = performance.now();
@@ -231,6 +244,40 @@
       return y;
     },
     takeJs: () => jsDone.splice(0),
+    // Put a JS-animated element back in a recorded state (v = one sample), and return where it is on screen.
+    pose(id, v) {
+      const el = jsElements.get(id);
+      if (!el || !el.isConnected) return null;
+      if (!posed.has(el)) posed.set(el, el.getAttribute('style'));
+      quiet.add(el);
+      const s = el.style;
+      s.setProperty('transition', 'none', 'important');
+      s.setProperty('animation', 'none', 'important');
+      s.setProperty('opacity', String(v.opacity), 'important');
+      s.setProperty('transform', `translate(${v.x}px, ${v.y}px) rotate(${v.rotate}deg) scale(${v.scale})`, 'important');
+      s.setProperty('filter', v.blur ? `blur(${v.blur}px)` : 'none', 'important');
+      if (v.clip) s.setProperty('clip-path', v.clip, 'important');
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height };
+    },
+    unpose() {
+      for (const [el, style] of posed) {
+        if (style === null) el.removeAttribute('style'); else el.setAttribute('style', style);
+        setTimeout(() => quiet.delete(el), 100);
+      }
+      posed.clear();
+    },
+    // A see-through layer over the page while recording: the hidden mouse cannot trigger hover effects.
+    shield(on) {
+      let layer = document.getElementById('__gs-shield');
+      // A page that scrolls inside a container needs the wheel to reach that container: no layer there.
+      if (on && !layer && !window.__gsScroller) {
+        layer = document.createElement('div');
+        layer.id = '__gs-shield';
+        layer.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:transparent;pointer-events:auto';
+        document.documentElement.appendChild(layer);
+      } else if (!on && layer) layer.remove();
+    },
     // Taruh satu animasi di posisi p (0..1); yang lain diselesaikan agar tidak menutupi.
     seek(id, p) {
       const target = live.get(id);
@@ -249,12 +296,14 @@
       return { x: r.x, y: r.y, w: r.width, h: r.height };
     },
     release() {
-      for (const a of live.values()) {
+      const waiting = new Set(queue.map((q) => q.id));
+      for (const [id, a] of live) {
+        if (waiting.has(id)) continue;
         try {
           if (Number.isFinite(endTime(a))) a.finish(); else a.play();
-        } catch { /* animasi sudah dibatalkan halaman */ }
+        } catch { /* animation already cancelled by the page */ }
+        live.delete(id);
       }
-      live.clear();
     },
     // Pass kedua: keadaan akhir untuk semua animasi.
     freeze() {

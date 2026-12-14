@@ -12,6 +12,8 @@ const COLOR = {
   line: { r: 0.9, g: 0.9, b: 0.9 },
   surface: { r: 0.96, g: 0.96, b: 0.96 },   // #F5F5F5
   white: { r: 1, g: 1, b: 1 },
+  tag: { r: 0.9, g: 0.96, b: 1 },          // #E5F4FF
+  tagInk: { r: 0, g: 0.39, b: 0.7 },       // #0063B3, 6.3:1 on the tag
 };
 const FONT = { regular: 'Regular', medium: 'Medium', bold: 'Semi Bold' };
 const CARD = 400;   // width of a normal card
@@ -26,12 +28,16 @@ function clean(a, i) {
     title: str(a.title, str(a.name, 'Animation')),
     wide: a.kind === 'tabs' || a.kind === 'scroll',
     scroll: a.kind === 'scroll',
-    description: str(a.description, ''),
+    description: str(a.description, 'This element animates; the exact effect could not be described.'),
+    interaction: a.interaction && a.interaction.label
+      ? a.interaction
+      : { label: 'Animation', explanation: 'Open the specs below for the details.' },
     count: Number(a.count) || 1,
     section: a.section,
     rect: a.rect || { x: 0, y: 0, w: 0, h: 0 },
     trigger: str(a.trigger, '—'),
     duration: Number(a.duration) || 0,
+    durationMax: Number(a.durationMax) || 0,
     delays: Array.isArray(a.delays) ? a.delays.filter(Number.isFinite) : [],
     easing: str(a.easing, '—'),
     iterations: a.iterations === 'infinite' ? 'Infinite' : `${Number(a.iterations) || 1}×`,
@@ -100,13 +106,13 @@ const ms = (value) => `${Math.round(value)} ms`;
 
 function specs(a) {
   const approx = a.estimated ? '≈ ' : '';
-  const rows = [['Trigger', a.trigger]];
+  const rows = [['Interaction', a.interaction.label], ['Trigger', a.trigger]];
   if (a.scroll) return rows;
   const delays = a.delays.length === 0 ? '—'
     : a.delays.length === 1 ? ms(a.delays[0])
     : `${ms(a.delays[0])} → ${ms(a.delays[a.delays.length - 1])} (stagger)`;
   rows.push(
-    ['Duration', a.duration ? approx + ms(a.duration) : '—'],
+    ['Duration', a.duration ? approx + ms(a.duration) + (a.durationMax > a.duration + 49 ? ' – ' + ms(a.durationMax) : '') : '—'],
     ['Delay', delays],
     ['Easing', a.easing === '—' ? '—' : approx + a.easing],
     ['Repeat', a.iterations],
@@ -178,7 +184,18 @@ function card(a) {
   addText(head, text(a.title, 15, COLOR.ink, 'bold', 20), width - 38);
   node.appendChild(head);
 
-  if (a.description) addText(node, text(a.description, 13, COLOR.ink, 'regular', 20), width);
+  const kind = stack('Interaction', 'HORIZONTAL', 6);
+  kind.counterAxisAlignItems = 'CENTER';
+  const tag = stack(a.interaction.label, 'HORIZONTAL', 0);
+  tag.paddingLeft = tag.paddingRight = 8;
+  tag.paddingTop = tag.paddingBottom = 3;
+  tag.cornerRadius = 4;
+  tag.fills = solid(COLOR.tag);
+  tag.appendChild(text(a.interaction.label.toUpperCase(), 11, COLOR.tagInk, 'bold'));
+  kind.appendChild(tag);
+  kind.appendChild(text(a.interaction.explanation, 12, COLOR.muted, 'regular'));
+  node.appendChild(kind);
+  addText(node, text(a.description, 13, COLOR.ink, 'regular', 20), width);
 
   if (a.frames.length) node.appendChild(frames(a, width));
   node.appendChild(specTable(specs(a), width));
@@ -202,6 +219,7 @@ async function build(data) {
     labels.fills = [];
     labels.clipsContent = false;
     root.appendChild(labels);
+    let labelBottom = -Infinity;
     for (const s of sections) {
       const line = figma.createRectangle();
       line.name = 'Section edge';
@@ -210,7 +228,8 @@ async function build(data) {
       labels.appendChild(line);
       line.y = Math.min(s.y, data.height - 2);
       const label = addText(labels, text(sectionName(s), 14, COLOR.ink, 'bold', 20), 220);
-      label.y = Math.min(s.y + 10, data.height - label.height);
+      label.y = Math.min(Math.max(s.y + 10, labelBottom + 8), data.height - label.height);
+      labelBottom = label.y + label.height;
     }
   }
 
@@ -226,13 +245,21 @@ async function build(data) {
   });
 
   if (animations.length) {
+    const placed = [];
+    const clash = (x, y) => placed.some((q) => Math.abs(q.x - x) < 30 && Math.abs(q.y - y) < 30);
     for (const a of animations) {
       const dot = marker(a.n);
       shot.appendChild(dot);
-      // Nudge markers that would sit on top of each other.
-      const same = animations.filter((b) => b.n < a.n && Math.abs(b.rect.x - a.rect.x) < 24 && Math.abs(b.rect.y - a.rect.y) < 24).length;
-      dot.x = Math.min(Math.max(a.rect.x - 14 + same * 32, 4), data.width - 32);
-      dot.y = Math.min(Math.max(a.rect.y - 14, 4), data.height - 32);
+      // Top-left corner of the element, inside the screenshot; slide right (then down) past markers already there.
+      let x = Math.min(Math.max(a.rect.x + 4, 4), data.width - 32);
+      let y = Math.min(Math.max(a.rect.y + 4, 4), data.height - 32);
+      for (let i = 0; i < 60 && clash(x, y); i++) {
+        x += 32;
+        if (x > data.width - 32) { x = Math.min(Math.max(a.rect.x + 4, 4), data.width - 32); y += 32; }
+      }
+      dot.x = x;
+      dot.y = y;
+      placed.push({ x, y });
     }
     const panel = stack('Animation breakdown', 'VERTICAL', 16);
     panel.appendChild(text('Animation breakdown', 24, COLOR.ink, 'bold', 32));
