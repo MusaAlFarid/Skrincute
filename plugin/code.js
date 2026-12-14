@@ -1,4 +1,4 @@
-figma.showUI(__html__, { width: 360, height: 560, themeColors: true, title: 'Skrincute' });
+figma.showUI(__html__, { width: 360, height: 600, themeColors: true, title: 'Skrincute' });
 
 figma.clientStorage.getAsync('settings').then((settings) => {
   figma.ui.postMessage({ type: 'settings', settings: settings || {} });
@@ -6,7 +6,7 @@ figma.clientStorage.getAsync('settings').then((settings) => {
 
 // Design tokens for everything drawn on the canvas.
 const COLOR = {
-  accent: { r: 0.05, g: 0.6, b: 1 },        // Figma blue #0D99FF
+  accent: { r: 0.039, g: 0.427, b: 0.761 }, // #0A6DC2, white text 5.3:1
   ink: { r: 0.1, g: 0.1, b: 0.1 },          // #1A1A1A, 16:1 on white
   muted: { r: 0.4, g: 0.4, b: 0.4 },        // #666666, 5.7:1 on white
   line: { r: 0.9, g: 0.9, b: 0.9 },
@@ -17,6 +17,7 @@ const COLOR = {
 };
 const FONT = { regular: 'Regular', medium: 'Medium', bold: 'Semi Bold' };
 const CARD = 400;   // width of a normal card
+const KEY = 120;    // width of the name column in the spec table
 const STATE = 320;  // width of one state in a horizontal row
 const solid = (color) => [{ type: 'SOLID', color }];
 
@@ -129,8 +130,8 @@ function specTable(rows, width) {
     row.strokes = solid(COLOR.line);
     row.strokeTopWeight = 1;
     row.strokeBottomWeight = row.strokeLeftWeight = row.strokeRightWeight = 0;
-    addText(row, text(key, 11, COLOR.muted, 'medium', 16), 88);
-    addText(row, text(value, 12, COLOR.ink, 'regular', 16), width - 100);
+    addText(row, text(key, 12, COLOR.muted, 'medium', 16), KEY);
+    addText(row, text(value, 12, COLOR.ink, 'regular', 16), width - KEY - 12);
     table.appendChild(row);
   }
   return table;
@@ -145,7 +146,7 @@ function frames(a, width) {
       image.cornerRadius = 6;
       image.strokes = solid(COLOR.line);
       column.appendChild(image);
-      addText(column, text(f.label, 11, COLOR.muted, 'medium'), STATE);
+      addText(column, text(f.label, 12, COLOR.muted, 'medium'), STATE);
       row.appendChild(column);
     }
     return row;
@@ -165,7 +166,7 @@ function frames(a, width) {
     image.x = (size - image.width) / 2;
     image.y = (size * 0.75 - image.height) / 2;
     column.appendChild(box);
-    addText(column, text(f.label, 11, COLOR.muted, 'medium'), size);
+    addText(column, text(f.label, 12, COLOR.muted, 'medium'), size);
     row.appendChild(column);
   }
   return row;
@@ -181,17 +182,17 @@ function card(a) {
   const head = stack('Header', 'HORIZONTAL', 10);
   head.counterAxisAlignItems = 'CENTER';
   head.appendChild(marker(a.n));
-  addText(head, text(a.title, 15, COLOR.ink, 'bold', 20), width - 38);
+  addText(head, text(a.title, 16, COLOR.ink, 'bold', 24), width - 38);
   node.appendChild(head);
 
   const kind = stack('Interaction', 'HORIZONTAL', 6);
   kind.counterAxisAlignItems = 'CENTER';
   const tag = stack(a.interaction.label, 'HORIZONTAL', 0);
   tag.paddingLeft = tag.paddingRight = 8;
-  tag.paddingTop = tag.paddingBottom = 3;
+  tag.paddingTop = tag.paddingBottom = 4;
   tag.cornerRadius = 4;
   tag.fills = solid(COLOR.tag);
-  tag.appendChild(text(a.interaction.label.toUpperCase(), 11, COLOR.tagInk, 'bold'));
+  tag.appendChild(text(a.interaction.label.toUpperCase(), 12, COLOR.tagInk, 'bold'));
   kind.appendChild(tag);
   kind.appendChild(text(a.interaction.explanation, 12, COLOR.muted, 'regular'));
   node.appendChild(kind);

@@ -5,29 +5,36 @@
     --text: var(--figma-color-text, #1a1a1a);
     --text-2: var(--figma-color-text-secondary, #666);
     --border: var(--figma-color-border, #e6e6e6);
-    --brand: var(--figma-color-bg-brand, #0d99ff);
-    --brand-hover: var(--figma-color-bg-brand-hover, #007be5);
-    --on-brand: var(--figma-color-text-onbrand, #fff);
-    --focus: var(--figma-color-border-selected, #0d99ff);
-    --danger: var(--figma-color-text-danger, #dc3412);
+    --on-cta: #fff;
+    --focus: var(--switch-on);
+    --danger: #b42318;              /* 6.6:1 on white */
     --danger-bg: var(--figma-color-bg-danger-secondary, #ffe2e0);
     --success: var(--figma-color-text-success, #14ae5c);
-    --warning-bg: var(--figma-color-bg-warning-secondary, #fff1c2);
-    --space: 8px;
+    --cta: #0a6dc2;                 /* white text 5.3:1 */
+    --cta-hover: #085a9f;           /* white text 7.1:1 */
+    --switch-on: #0a6dc2;           /* 5.3:1 against the panel */
+    --field-border: color-mix(in srgb, var(--text) 58%, var(--bg)); /* 3:1+ against the panel */
+    --knob: #fff;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, .12);
+  }
+  .figma-dark {
+    --danger: #ff8a75;
+    --switch-on: #4da6ff;
   }
   * { box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 Inter, system-ui, sans-serif; }
-  form { display: flex; flex-direction: column; min-height: 100vh; }
-  main { flex: 1; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+  form { display: flex; flex-direction: column; height: 100vh; }
+  main { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
   header h1 { margin: 0; font-size: 14px; font-weight: 600; }
-  header p { margin: 2px 0 0; color: var(--text-2); font-size: 12px; }
+  header p { margin: 4px 0 0; color: var(--text-2); font-size: 12px; }
 
-  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field { display: flex; flex-direction: column; gap: 8px; }
   .label { font-weight: 500; font-size: 12px; }
   .hint { color: var(--text-2); font-size: 12px; }
   .hint.error { color: var(--danger); }
   input[type=url], input[type=password] {
-    height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px;
+    height: 36px; padding: 0 12px; border: 1px solid var(--field-border); border-radius: 6px;
     background: var(--bg); color: var(--text); font: inherit;
   }
   input[aria-invalid=true] { border-color: var(--danger); }
@@ -36,7 +43,7 @@
   /* Segmented control built from radio buttons */
   .segmented { display: flex; padding: 2px; gap: 2px; border-radius: 6px; background: var(--bg-2); border: 0; margin: 0; }
   fieldset.group { border: 0; padding: 0; margin: 0; min-width: 0; }
-  fieldset.group legend { padding: 0; margin-bottom: 6px; }
+  fieldset.group legend { padding: 0; margin-bottom: 8px; }
   .segmented label { flex: 1; position: relative; }
   .segmented input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
   .segmented span {
@@ -44,21 +51,21 @@
     min-height: 40px; border-radius: 4px; color: var(--text-2); font-size: 12px; font-weight: 500; line-height: 1.3;
     transition: background .15s ease-out, color .15s ease-out;
   }
-  .segmented small { font-weight: 400; font-size: 11px; }
-  .segmented input:checked + span { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  .segmented small { font-weight: 400; font-size: 12px; }
+  .segmented input:checked + span { background: var(--bg); color: var(--text); box-shadow: var(--shadow-sm); }
   .segmented input:focus-visible + span { outline: 2px solid var(--focus); }
-  .group { display: flex; flex-direction: column; gap: 6px; }
+  .group { display: flex; flex-direction: column; gap: 8px; }
   .row { display: grid; grid-template-columns: 3fr 1.2fr; gap: 8px; }
 
   /* Switch */
   .switch { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
-  .switch input { appearance: none; flex: none; width: 32px; height: 18px; margin: 2px 0 0; border-radius: 9px; background: var(--border); position: relative; cursor: pointer; transition: background .15s ease-out; }
-  .switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .15s ease-out; }
-  .switch input:checked { background: var(--brand); }
+  .switch input { appearance: none; flex: none; width: 32px; height: 18px; margin: 2px 0 0; border-radius: 9px; background: var(--field-border); position: relative; cursor: pointer; transition: background .15s ease-out; }
+  .switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--knob); box-shadow: var(--shadow-sm); transition: transform .15s ease-out; }
+  .switch input:checked { background: var(--switch-on); }
   .switch input:checked::after { transform: translateX(14px); }
 
   details { border-top: 1px solid var(--border); padding-top: 12px; }
-  summary { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; font-weight: 500; font-size: 12px; list-style: none; }
+  summary { display: flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; font-weight: 500; font-size: 12px; list-style: none; }
   summary::-webkit-details-marker { display: none; }
   summary::before { content: ''; width: 6px; height: 6px; border-right: 1.5px solid var(--text-2); border-bottom: 1.5px solid var(--text-2); transform: rotate(-45deg); transition: transform .15s ease-out; }
   details[open] summary::before { transform: rotate(45deg); }
@@ -67,27 +74,32 @@
   .status[data-state=ok]::before { background: var(--success); }
   .status[data-state=down]::before { background: var(--danger); }
   details .field { margin-top: 12px; }
+  details:not([open]) .field { display: none; }
 
-  footer { position: sticky; bottom: 0; padding: 12px 16px 16px; background: var(--bg); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; }
+  footer { padding: 12px 16px 16px; background: var(--bg); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; }
   .progress[hidden], .notice[hidden] { display: none; }
-  .progress-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 6px; }
+  .progress-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 8px; }
   .progress-head strong { font-weight: 600; font-variant-numeric: tabular-nums; }
   .track { height: 6px; border-radius: 3px; background: var(--bg-2); overflow: hidden; }
-  .bar { height: 100%; width: 0; border-radius: 3px; background: var(--brand); transition: width .4s ease-out; }
-  .progress-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
-  .notice { padding: 10px 12px; border-radius: 6px; font-size: 12px; }
-  .notice.error { background: var(--danger-bg); color: var(--danger); }
+  .bar { height: 100%; width: 0; border-radius: 3px; background: var(--switch-on); transition: width .4s ease-out; }
+  .progress-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .notice { padding: 12px; border-radius: 6px; font-size: 12px; }
+  .notice.error { background: var(--danger-bg); color: var(--text); border-left: 3px solid var(--danger); }
   .notice.success { background: var(--bg-2); }
   .notice.success::before { content: '✓ '; color: var(--success); font-weight: 600; }
-  .notice ul { margin: 6px 0 0; padding-left: 16px; color: var(--text-2); }
+  .notice ul { margin: 8px 0 0; padding-left: 16px; color: var(--text-2); }
 
-  button { height: 40px; border: 0; border-radius: 6px; background: var(--brand); color: var(--on-brand); font: inherit; font-weight: 600; cursor: pointer; transition: background .15s ease-out; }
-  button:hover:not(:disabled) { background: var(--brand-hover); }
+  button { height: 40px; border: 0; border-radius: 6px; background: var(--cta); color: var(--on-cta); font: inherit; font-weight: 600; cursor: pointer; transition: background .15s ease-out; }
+  button:hover:not(:disabled) { background: var(--cta-hover); }
   button:disabled { opacity: .5; cursor: not-allowed; }
   button[hidden] { display: none; }
-  button.secondary { background: var(--bg); color: var(--text); border: 1px solid var(--border); }
+  button.secondary { background: var(--bg); color: var(--text); border: 1px solid var(--field-border); }
   button.secondary:hover:not(:disabled) { background: var(--bg-2); }
   .notice.info { background: var(--bg-2); color: var(--text); }
+  .secret { position: relative; display: flex; }
+  .secret input { flex: 1; padding-right: 64px; }
+  button.reveal { position: absolute; right: 4px; top: 4px; height: 28px; padding: 0 8px; font-size: 12px; font-weight: 500; background: transparent; color: var(--text); border-radius: 4px; }
+  button.reveal:hover:not(:disabled) { background: var(--bg-2); }
 
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
 </style>
@@ -126,7 +138,7 @@
     <label class="switch">
       <input id="animations" type="checkbox" role="switch" checked>
       <span><span class="label">Animation breakdown</span><br>
-        <span class="hint">Records reveals, scroll effects and tabs. Adds 20–60 seconds.</span></span>
+        <span class="hint">Records reveals, scroll effects and tabs. Adds 20 s, or up to 4 min on heavy sites.</span></span>
     </label>
 
     <details id="settings">
@@ -138,7 +150,10 @@
       </div>
       <div class="field">
         <label class="label" for="key">API key</label>
-        <input id="key" type="password" autocomplete="off" aria-describedby="key-hint">
+        <div class="secret">
+          <input id="key" type="password" autocomplete="off" aria-describedby="key-hint">
+          <button type="button" class="reveal" id="reveal" aria-controls="key" aria-pressed="false">Show</button>
+        </div>
         <span class="hint" id="key-hint">Leave empty for a local server.</span>
       </div>
     </details>
@@ -171,6 +186,7 @@
     const box = $('notice');
     box.hidden = !message;
     box.className = 'notice ' + kind;
+    box.setAttribute('role', kind === 'error' ? 'alert' : 'status');
     box.textContent = message || '';
     if (list.length) {
       const ul = document.createElement('ul');
@@ -245,6 +261,12 @@
     }
   }
   $('server').addEventListener('change', checkServer);
+  $('reveal').onclick = () => {
+    const show = $('key').type === 'password';
+    $('key').type = show ? 'text' : 'password';
+    $('reveal').textContent = show ? 'Hide' : 'Show';
+    $('reveal').setAttribute('aria-pressed', String(show));
+  };
 
   // ---------- validation ----------
   function validUrl() {
