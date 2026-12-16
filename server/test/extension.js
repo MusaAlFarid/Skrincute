@@ -11,13 +11,13 @@ const { chromium } = require('playwright');
 const { PNG } = require('pngjs');
 const fakeFigma = require('./fake-figma');
 
-const dir = path.join(__dirname, '../../extension');
+const dir = path.resolve(process.env.EXTENSION || path.join(__dirname, '../../extension')); // or an unpacked store ZIP
 const [site, size = '1280', scale = '1', breakdown = 'on'] = process.argv.slice(2);
 const responsive = size === 'responsive';
 const width = responsive ? '1440' : size;
 
 async function main() {
-  for (const [name, text] of Object.entries(require(path.join(dir, 'build.js'))))
+  for (const [name, text] of Object.entries(require('../../extension/build.js')))
     assert(fs.readFileSync(path.join(dir, name), 'utf8').replace(/\r\n/g, '\n') === text, `${name} is out of date: run node extension/build.js`);
 
   const server = http.createServer((req, res) => res.writeHead(200, {

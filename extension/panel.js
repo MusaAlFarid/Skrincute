@@ -147,7 +147,6 @@ $('form').onsubmit = async (event) => {
     progress(100, 'Done');
     $('file').textContent = `${last.name} · ${(blob.size / 1e6).toFixed(1)} MB`;
     $('done').hidden = false;
-    $('done').scrollIntoView({ block: 'nearest' });
     const n = data.animations.length;
     notice('success', `Captured${n ? ` with ${n} animation${n === 1 ? '' : 's'}` : ''}${data.responsive ? `, in ${data.responsive.length + 1} sizes` : ''}. The file is in your Downloads folder.`, data.warnings);
     if (!forced) download();
@@ -160,6 +159,7 @@ $('form').onsubmit = async (event) => {
     running = null;
     busy(false);
     showTab();
+    if (!$('done').hidden) $('done').scrollIntoView({ block: 'end' });
   }
 };
 
