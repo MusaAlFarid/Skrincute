@@ -243,7 +243,16 @@ const FIXED = {
   'Slider / carousel': 'Clicking the dots or arrows slides to the next item.',
 };
 
+// "The block with the heading “Before you buy” stays 80 px from the top of the screen while …"
+function sticky({ hold: h }) {
+  const what = h.heading ? `The block with the heading “${h.heading}”`
+    : h.wide && h.words < 40 ? 'The background' : h.media && h.words < 40 ? 'The image' : 'The block';
+  const where = h.offset > 0 ? `${h.offset} px from the top of the screen` : 'in place on the screen';
+  return `${what} stays ${where} while the ${h.wide ? 'rest of the section scrolls over it' : 'content beside it scrolls past'}, for about ${h.length} px of scrolling.`;
+}
+
 function sentence(a) {
+  if (a.title === 'Sticky') return sticky(a);
   const plural = a.count > 1;
   if (FIXED[a.title]) return FIXED[a.title];
   if (a.title === 'Tab switch') {
@@ -289,6 +298,7 @@ const INTERACTIONS = {
   scrub: ['Scroll-driven', 'Moves with the scroll position, forward and back.'],
   click: ['Click', 'Plays when the visitor clicks.'],
   drag: ['Drag / swipe', 'Moves when the visitor drags or swipes sideways.'],
+  stick: ['Scroll-driven', 'Stays in place while the rest of the page scrolls.'],
   loop: ['Loop', 'Repeats on its own, without any interaction.'],
   auto: ['Automatic', 'Plays by itself; the exact trigger could not be detected.'],
 };
@@ -296,7 +306,8 @@ const INTERACTIONS = {
 function interaction(a) {
   const trigger = String(a.trigger || '');
   let type = 'auto';
-  if (a.kind === 'tabs' || /click/i.test(trigger)) type = 'click';
+  if (a.title === 'Sticky') type = 'stick';
+  else if (a.kind === 'tabs' || /click/i.test(trigger)) type = 'click';
   else if (a.title === 'Horizontal swipe' || /swipe|drag/i.test(trigger)) type = 'drag';
   else if (a.kind === 'scroll' || a.scrollLinked || /scrubbed/i.test(trigger)) type = 'scrub';
   else if (a.iterations === 'infinite') type = 'loop';

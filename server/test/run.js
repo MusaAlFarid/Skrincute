@@ -7,36 +7,7 @@ const { PNG } = require('pngjs');
 const { capture, shutdown } = require('../capture');
 const { startProxy } = require('../proxy');
 const naming = require('../names');
-
-// Tiruan API Figma, cukup untuk menjalankan plugin/code.js.
-function fakeFigma() {
-  const node = () => ({
-    children: [], x: 0, y: 0, width: 100, height: 100,
-    appendChild(child) { this.children.push(child); },
-    resize(w, h) {
-      assert(w >= 0.01 && h >= 0.01, 'ukuran node tidak valid');
-      this.width = w; this.height = h;
-    },
-  });
-  const messages = [];
-  const figma = {
-    messages,
-    showUI() {},
-    ui: { postMessage: (m) => messages.push(m) },
-    clientStorage: { getAsync: async () => ({}), setAsync: async () => {} },
-    createFrame: node, createRectangle: node, createText: node,
-    createImage(bytes) {
-      const png = PNG.sync.read(Buffer.from(bytes));
-      assert(png.width <= 4096 && png.height <= 4096, 'gambar melebihi 4096 px');
-      return { hash: 'x' };
-    },
-    base64Decode: (s) => Buffer.from(s, 'base64'),
-    loadFontAsync: async () => {},
-    viewport: { center: { x: 0, y: 0 }, scrollAndZoomIntoView() {} },
-    currentPage: {},
-  };
-  return figma;
-}
+const fakeFigma = require('./fake-figma');
 
 function testNames() {
   const base = { props: [], delays: [], count: 1, iterations: 1, easing: 'ease' };
@@ -89,7 +60,7 @@ async function main() {
   console.log(data.sections.map((s) => `${s.n} ${s.name} @${Math.round(s.y)}`).join(' | '));
   console.log(data.animations.map((a) => `${a.n}. [s${a.section}] ${a.title} (${a.kind}, ${a.frames.length} frame, ${a.count}x)`).join('\n'));
   // 5 screens + stack 1920 + pinned horizontal gallery 2700 + 2 sections.
-  assert.strictEqual(data.height, 4000 + 1920 + 2700 + 800 + 800, 'tinggi halaman');
+  assert.strictEqual(data.height, 4000 + 1920 + 2700 + 800 + 1600 + 2700 + 800, 'tinggi halaman');
   assert(!JSON.stringify(data.animations).includes('undefined'), 'no undefined');
   assert(data.animations.every((a) => /^[A-Z0-9].*\.$/.test(a.description) && !/div\.|span\./.test(a.description)), 'description');
   console.log(data.animations.map((a) => a.description).join('\n'));
@@ -122,6 +93,15 @@ async function main() {
     assert(String(c) !== '255,255,255', 'gallery screen empty at ' + y);
   }
 
+  // Things that only stick get their own card, and appear once in the screenshot.
+  const stuck = data.animations.filter((a) => a.title === 'Sticky');
+  assert.deepStrictEqual(stuck.map((a) => [a.details[0][1], a.details[1][1], a.frames.length]),
+    [['80 px from the top', '1400 px', 3], ['Top of the screen', '1800 px', 3]], 'sticky cards');
+  assert(stuck[0].description.includes('Pertanyaan umum') && stuck[1].description.startsWith('The background'), 'sticky sentences');
+  const seenAt = (x, color) => { let n = 0; for (let y = 1; y < data.height; y++) if (String(pixel(x, y)) === color && String(pixel(x, y - 1)) !== color) n++; return n; };
+  assert.strictEqual(seenAt(250, '120,0,120'), 1, 'sticky column appears once');
+  assert.strictEqual(seenAt(600, '255,120,0'), 1, 'sticky canvas appears once');
+
   const css = data.animations.find((a) => a.name === 'fadeUp');
   assert(css && css.duration === 600 && css.easing === 'ease-out' && css.frames.length === 3, 'CSS animation terbaca');
   const transition = data.animations.find((a) => a.kind === 'css-transition');
@@ -133,6 +113,15 @@ async function main() {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../plugin/code.js'), 'utf8'), { figma, __html__: '' });
   await figma.ui.onmessage({ type: 'build', data });
   assert.strictEqual(figma.messages.at(-1).type, 'done', figma.messages.at(-1).text);
+
+  // Responsive: three sizes in one result, progress keeps rising, and one frame per size.
+  const walked = [];
+  const trio = await capture({ url, responsive: true, animations: false }, { onProgress: (p) => walked.push(p) });
+  assert(walked.every((p, i) => p >= (walked[i - 1] || 0) && p <= 100), 'responsive progress');
+  assert.deepStrictEqual([trio, ...trio.responsive].map((d) => [d.label, d.width]), [['Desktop', 1440], ['Tablet', 768], ['Mobile', 390]]);
+  await figma.ui.onmessage({ type: 'build', data: trio });
+  assert.strictEqual(figma.messages.at(-1).text, 'Screenshot added to canvas, in 3 sizes.');
+  assert.deepStrictEqual([...figma.currentPage.selection].map((f) => f.name.split(' — ').pop()), ['Desktop 1440', 'Tablet 768', 'Mobile 390']);
 
   // Stopping a capture halfway ends it quickly with a clear message.
   const controller = new AbortController();

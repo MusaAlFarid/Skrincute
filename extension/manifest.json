@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Skrincute",
+  "version": "0.1.0",
+  "description": "Full-page screenshot with an animation breakdown, ready to open in the Skrincute plugin for Figma.",
+  "minimum_chrome_version": "118",
+  "permissions": ["debugger", "sidePanel", "storage"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Capture this page with Skrincute" },
+  "side_panel": { "default_path": "panel.html" }
+}

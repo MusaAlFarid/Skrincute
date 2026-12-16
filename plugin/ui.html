@@ -64,6 +64,10 @@
   .switch input:checked { background: var(--switch-on); }
   .switch input:checked::after { transform: translateX(14px); }
 
+  .split { border-top: 1px solid var(--border); padding-top: 16px; }
+  .dropping main { outline: 2px dashed var(--focus); outline-offset: -8px; }
+  #viewport:disabled .segmented { opacity: .5; }
+  #viewport:disabled input { cursor: not-allowed; }
   details { border-top: 1px solid var(--border); padding-top: 12px; }
   summary { display: flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; font-weight: 500; font-size: 12px; list-style: none; }
   summary::-webkit-details-marker { display: none; }
@@ -111,14 +115,21 @@
       <p>Full-page screenshot with an animation breakdown, straight onto your canvas.</p>
     </header>
 
-    <div class="field">
+    <div class="field" id="import">
+      <span class="label">From the Chrome extension</span>
+      <input id="file" type="file" accept=".skrincute" hidden>
+      <button type="button" class="secondary" id="choose" aria-describedby="file-hint">Open a capture file</button>
+      <span class="hint" id="file-hint">Or drop a <b>.skrincute</b> file anywhere on this panel.</span>
+    </div>
+
+    <div class="field split">
       <label class="label" for="url">Page URL</label>
       <input id="url" type="url" inputmode="url" placeholder="https://example.com" autocomplete="url" aria-describedby="url-hint">
       <span class="hint" id="url-hint">Public pages only. Pages behind a login can’t be captured.</span>
     </div>
 
     <div class="row">
-      <fieldset class="group">
+      <fieldset class="group" id="viewport">
         <legend class="label">Viewport</legend>
         <div class="segmented">
           <label><input type="radio" name="width" value="1440" checked><span>Desktop<small>1440</small></span></label>
@@ -134,6 +145,12 @@
         </div>
       </fieldset>
     </div>
+
+    <label class="switch">
+      <input id="responsive" type="checkbox" role="switch">
+      <span><span class="label">Responsive</span><br>
+        <span class="hint">Captures three versions: desktop 1440, tablet 768 and mobile 390. The breakdown is made for desktop only.</span></span>
+    </label>
 
     <label class="switch">
       <input id="animations" type="checkbox" role="switch" checked>
@@ -316,12 +333,16 @@
       setRadio('width', s.width || '1440');
       setRadio('scale', s.scale || '1');
       if (typeof s.animations === 'boolean') $('animations').checked = s.animations;
+      $('responsive').checked = !!s.responsive;
+      sizes();
       if (s.server) $('server').value = s.server;
       if (s.key) $('key').value = s.key;
       checkServer().then((ok) => { if (!ok) $('settings').open = true; });
       return;
     }
     busy(false);
+    placing = false;
+    $('go').disabled = $('choose').disabled = false;
     if (m.type === 'error') {
       progress(null);
       notice('error', m.text);
@@ -331,6 +352,40 @@
       notice('success', m.text, m.warnings || []);
     }
   };
+
+  // ---------- capture files from the Chrome extension ----------
+  const num = (v) => Number.isFinite(v) && v > 0;
+  const isCapture = (d) => d && num(d.width) && num(d.height) && Array.isArray(d.slices) && d.slices.length > 0 &&
+    d.slices.every((s) => s && typeof s.data === 'string' && Number.isFinite(s.y) && num(s.h)) &&
+    Array.isArray(d.animations) && Array.isArray(d.sections) &&
+    (d.responsive === undefined || (Array.isArray(d.responsive) && d.responsive.every(isCapture)));
+
+  async function openFile(file) {
+    if (!file || !$('stop').hidden || placing) return;
+    notice('', '');
+    let content = null;
+    try { content = JSON.parse(await file.text()); } catch { /* not our format */ }
+    if (!content || content.format !== 'skrincute' || !isCapture(content.data))
+      return notice('error', 'This is not a Skrincute capture. Choose the .skrincute file the Chrome extension saved.');
+    if (content.version > 1) return notice('error', 'This file was made by a newer Skrincute extension. Update the plugin, then try again.');
+    placing = true;
+    $('go').disabled = $('choose').disabled = true;
+    started = Date.now();
+    progress(98, 'Placing on canvas…');
+    $('eta').textContent = '';
+    post({ type: 'build', data: content.data });
+  }
+  let placing = false;
+  $('choose').onclick = () => $('file').click();
+  $('file').onchange = () => { openFile($('file').files[0]); $('file').value = ''; };
+  const dropping = (on) => document.body.classList.toggle('dropping', on);
+  addEventListener('dragover', (event) => { event.preventDefault(); dropping(true); });
+  addEventListener('dragleave', (event) => { if (!event.relatedTarget) dropping(false); });
+  addEventListener('drop', (event) => { event.preventDefault(); dropping(false); openFile(event.dataTransfer.files[0]); });
+
+  // Responsive captures three fixed sizes, so the viewport choice does not apply then.
+  const sizes = () => { $('viewport').disabled = $('responsive').checked; };
+  $('responsive').onchange = sizes;
 
   let controller = new AbortController();
   let saved = {};
@@ -345,11 +400,11 @@
     notice('', '');
     const url = validUrl();
     if (!url) return $('url').focus();
-    const settings = { width: radio('width'), scale: radio('scale'), animations: $('animations').checked, server: serverUrl(), key: $('key').value, durations: saved.durations };
+    const settings = { width: radio('width'), scale: radio('scale'), responsive: $('responsive').checked, animations: $('animations').checked, server: serverUrl(), key: $('key').value, durations: saved.durations };
     post({ type: 'settings', settings });
 
-    const key = settings.animations ? 'withAnimations' : 'screenshotOnly';
-    guess = (saved.durations && saved.durations[key]) || (settings.animations ? 60 : 20) * (settings.scale === '2' ? 1.3 : 1);
+    const key = (settings.animations ? 'withAnimations' : 'screenshotOnly') + (settings.responsive ? 'Responsive' : '');
+    guess = (saved.durations && saved.durations[key]) || ((settings.animations ? 60 : 20) + (settings.responsive ? 40 : 0)) * (settings.scale === '2' ? 1.3 : 1);
     controller = new AbortController();
     started = Date.now();
     busy(true);
@@ -361,7 +416,7 @@
       const response = await fetch(settings.server + '/capture', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ url, width: +settings.width, scale: +settings.scale, animations: settings.animations }),
+        body: JSON.stringify({ url, width: +settings.width, scale: +settings.scale, responsive: settings.responsive, animations: settings.animations }),
         signal: controller.signal,
       });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `Server error ${response.status}`);

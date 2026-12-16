@@ -123,9 +123,27 @@ function findEffects() {
     const i = effects.length;
     items.forEach((el) => el.setAttribute('data-gs-fx', i));
     track.setAttribute('data-gs-track', i);
-    effects.push({ i, type, top, height, pinHeight: items[0].offsetHeight });
+    effects.push({ i, type, top, height, pinHeight: items[0].offsetHeight, hold: hold(items[0], track, height) });
   };
   const box = (el) => el.getBoundingClientRect();
+  const clean = (s) => (s || '').trim().replace(/\s+/g, ' ');
+  // Where an element sticks, for how long, and what to call it (used when nothing inside it changes).
+  function hold(el, track, height) {
+    const cs = getComputedStyle(el);
+    // Sticking ends at the inside of the track: its bottom padding is not part of the way.
+    const spare = cs.position === 'sticky' ? (parseFloat(getComputedStyle(track).paddingBottom) || 0) + (parseFloat(cs.marginBottom) || 0) : 0;
+    const r = box(el);
+    const offset = cs.position === 'sticky' && cs.top !== 'auto'
+      ? (cs.top.endsWith('%') ? parseFloat(cs.top) / 100 * innerHeight : parseFloat(cs.top)) : 0;
+    const heading = [...el.querySelectorAll('h1,h2,h3,h4')].map((h) => clean(h.innerText)).find(Boolean) || '';
+    return {
+      x: r.x, y: r.top + scrollY, w: r.width, h: r.height, offset: Math.round(offset), length: Math.max(0, Math.round(height - r.height - spare)),
+      heading: heading.length > 40 ? heading.slice(0, 38).trimEnd() + '…' : heading,
+      wide: r.width >= innerWidth * 0.9,
+      words: clean(el.innerText).length,
+      media: !!el.querySelector('img,picture,video,canvas,svg') || el.matches('img,picture,video,canvas,svg'),
+    };
+  }
 
   for (const spacer of document.querySelectorAll('.pin-spacer')) {
     const pin = spacer.firstElementChild;
@@ -136,7 +154,8 @@ function findEffects() {
   for (const el of document.querySelectorAll('body *')) {
     if (getComputedStyle(el).position !== 'sticky') continue;
     const r = box(el);
-    if (r.width < innerWidth * 0.3 || r.height < 150) continue;
+    if (r.width < 150 || r.height < 60) continue;
+    if (el.closest('header, nav, [role=navigation], th, thead')) continue;
     // Pembungkus yang setinggi elemennya dilewati; pembungkus yang tinggi adalah lintasan scroll-nya.
     let parent = el.parentElement;
     if (parent.children.length === 1 && parent.offsetHeight <= el.offsetHeight * 1.2) parent = parent.parentElement;
@@ -144,13 +163,24 @@ function findEffects() {
     if (!groups.has(parent)) groups.set(parent, []);
     groups.get(parent).push(el);
   }
-  for (const [track, items] of groups) {
-    const top = box(items[0]).top + scrollY;
-    const height = box(track).bottom + scrollY - top;
-    const r = box(items[0]);
-    if (items.length > 1 && height > innerHeight * 1.2) add('stack', track, items, top, height);
-    else if (items.length === 1 && r.width >= innerWidth * 0.5 && r.height >= innerHeight * 0.5 && height - r.height > innerHeight * 0.5)
-      add('pin', track, items, top, height);
+  const docHeight = document.documentElement.scrollHeight;
+  for (const [track, all] of groups) {
+    const items = all.filter((el) => box(el).width >= innerWidth * 0.3 && box(el).height >= 150);
+    const span = (el) => { const top = box(el).top + scrollY; return [top, box(track).bottom + scrollY - top]; };
+    if (items.length > 1 && span(items[0])[1] > innerHeight * 1.2) { add('stack', track, items, ...span(items[0])); continue; }
+    for (const el of all) {
+      const r = box(el);
+      const [top, height] = span(el);
+      if (all.length === 1 && r.width >= innerWidth * 0.5 && r.height >= innerHeight * 0.5 && height - r.height > innerHeight * 0.5) {
+        add('pin', track, [el], top, height);
+        continue;
+      }
+      // Smaller things that stay put while the rest scrolls: a side column, a heading, a picture.
+      if (getComputedStyle(el).top === 'auto' || height - r.height < innerHeight * 0.25) continue;
+      if (r.height < 150 && height > docHeight * 0.8) continue; // a menu bar that follows the whole page
+      if (el.parentElement.closest('[data-gs-fx]')) continue;   // part of a bigger pinned section
+      add('sticky', track, [el], top, height);
+    }
   }
 
   for (const el of document.querySelectorAll('body *')) {
@@ -158,15 +188,21 @@ function findEffects() {
     if (!/(auto|scroll)/.test(getComputedStyle(el).overflowX)) continue;
     add('swipe', el, [el], box(el).top + scrollY, box(el).height);
   }
-  return effects.slice(0, 6);
+  return effects.sort((a, b) => a.top - b.top).slice(0, 14);
 }
 
 // Posisi tiap elemen di dalam efek, untuk mengetahui apa yang bergerak.
 function probeEffect(i) {
   const root = document.querySelector(`[data-gs-fx="${i}"]`);
+  const base = root.getBoundingClientRect();
+  const opacity = new Map([[root, 1]]);
   return [...root.querySelectorAll('*')].slice(0, 300).map((el) => {
     const r = el.getBoundingClientRect();
-    return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), o: +getComputedStyle(el).opacity };
+    const o = +getComputedStyle(el).opacity;
+    const seen = o * (opacity.get(el.parentElement) ?? 1);
+    opacity.set(el, seen);
+    // Measured from the pinned element itself, so its own way in and out does not count as movement.
+    return { x: Math.round(r.x - base.x), y: Math.round(r.y - base.y), w: Math.round(r.width), h: Math.round(r.height), o, seen };
   });
 }
 

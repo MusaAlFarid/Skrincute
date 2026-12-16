@@ -47,6 +47,7 @@ function clean(a, i) {
     iterations: a.iterations === 'infinite' ? 'Infinite' : `${Number(a.iterations) || 1}×`,
     estimated: !!a.estimated,
     notVisible: !!a.notVisible,
+    details: (Array.isArray(a.details) ? a.details : []).filter((d) => Array.isArray(d) && d[0] && d[1]).map((d) => [String(d[0]), String(d[1])]),
     props: (a.props || []).filter((p) => p && p.prop),
     frames: (a.frames || []).filter((f) => f && f.data && f.w > 0 && f.h > 0)
       .map((f, k) => ({ ...f, label: str(f.label, `State ${k + 1}`) })),
@@ -112,7 +113,7 @@ const ms = (value) => `${Math.round(value)} ms`;
 function specs(a) {
   const approx = a.estimated ? '≈ ' : '';
   const rows = [['Interaction', a.interaction.label], ['Trigger', a.trigger]];
-  if (a.scroll) return rows;
+  if (a.scroll) return rows.concat(a.details);
   const delays = a.delays.length === 0 ? '—'
     : a.delays.length === 1 ? ms(a.delays[0])
     : `${ms(a.delays[0])} → ${ms(a.delays[a.delays.length - 1])} (stagger)`;
@@ -215,13 +216,32 @@ function card(a) {
   return node;
 }
 
+// One frame per size, side by side: desktop (with its breakdown), then tablet and mobile.
 async function build(data) {
   for (const style of Object.values(FONT)) await figma.loadFontAsync({ family: 'Inter', style });
+  const versions = [data].concat(Array.isArray(data.responsive) ? data.responsive : []);
+  const roots = versions.map(layout);
+  const gap = 120;
+  const center = figma.viewport.center;
+  const total = roots.reduce((sum, root) => sum + root.width, gap * (roots.length - 1));
+  let x = Math.round(center.x - total / 2);
+  for (const root of roots) {
+    root.x = x;
+    root.y = Math.round(center.y);
+    x += Math.round(root.width) + gap;
+  }
+  figma.currentPage.selection = roots;
+  figma.viewport.scrollAndZoomIntoView(roots);
+  return { animations: (data.animations || []).length, sizes: roots.length };
+}
+
+function layout(data) {
   const sections = (data.sections || []).filter((s) => s && Number.isFinite(s.y));
   const animations = (data.animations || []).map(clean);
   const sectionName = (s) => `${String(s.n).padStart(2, '0')}  ${s.name || 'Section'}`;
 
-  const root = stack(`Skrincute — ${data.title || data.url || 'Capture'}`, 'HORIZONTAL', 48, 48);
+  const size = data.label ? ` — ${data.label} ${data.width}` : '';
+  const root = stack(`Skrincute — ${data.title || data.url || 'Capture'}${size}`, 'HORIZONTAL', 48, 48);
   root.counterAxisAlignItems = 'MIN';
   root.fills = solid(COLOR.surface);
 
@@ -312,22 +332,18 @@ async function build(data) {
     root.appendChild(panel);
   }
 
-  const center = figma.viewport.center;
-  root.x = Math.round(center.x - root.width / 2);
-  root.y = Math.round(center.y);
-  figma.currentPage.selection = [root];
-  figma.viewport.scrollAndZoomIntoView([root]);
-  return animations.length;
+  return root;
 }
 
 figma.ui.onmessage = async (message) => {
   if (message.type === 'settings') await figma.clientStorage.setAsync('settings', message.settings);
   if (message.type !== 'build') return;
   try {
-    const count = await build(message.data);
+    const { animations: count, sizes } = await build(message.data);
+    const versions = sizes > 1 ? `, in ${sizes} sizes` : '';
     figma.ui.postMessage({
       type: 'done',
-      text: count ? `Added to canvas with ${count} animation${count === 1 ? '' : 's'}.` : 'Screenshot added to canvas.',
+      text: count ? `Added to canvas with ${count} animation${count === 1 ? '' : 's'}${versions}.` : `Screenshot added to canvas${versions}.`,
       warnings: message.data.warnings || [],
     });
   } catch (error) {
