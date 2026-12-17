@@ -2,22 +2,29 @@
 
 A Figma plugin that captures a whole web page and lays out a breakdown of its animations next to the screenshot, as editable layers.
 
-## Use it on your own computer
+[Panduan dalam bahasa Indonesia](PANDUAN.md)
+
+## Install
+
+1. On this GitHub page, click **Code → Download ZIP** and unzip it into a folder you will keep. Chrome and Figma load Skrincute straight from that folder.
+2. **Chrome:** open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose the `extension` folder.
+3. **Figma** (desktop app): Figma menu → Plugins → Development → **Import plugin from manifest…** → choose `plugin/manifest.json`.
+
+## Use
+
+1. Open a website in Chrome and click the Skrincute icon. A side panel opens.
+2. Choose the size and resolution, click **Capture this page** and stay on that tab until it is done. A `.skrincute` file is saved to your Downloads folder.
+3. In Figma, run Skrincute and drop the file onto its panel, or click **Open a capture file**. You can ignore the Server status.
+
+![The Skrincute panel next to a web page](store/screenshot-1-choose.png)
+
+The page reloads before and after a capture, so save anything you typed first. It is captured as you see it, including pages you are signed in to, so check a file before you share it.
+
+## Without the extension: use the local server
 
 1. Install [Node.js](https://nodejs.org) 20 or newer.
 2. Double-click `run-server.bat`. The first run downloads Chromium, so it takes a while. Keep the window open.
-3. In the Figma **desktop** app: Figma menu → Plugins → Development → **Import plugin from manifest…** → choose `plugin/manifest.json`.
-4. Run Skrincute, paste a page URL and click **Capture page**.
-
-## Or use the Chrome extension (prototype, no server)
-
-1. In Chrome, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose the `extension` folder.
-2. Open a website and click the Skrincute icon. A side panel opens: click **Capture this page** and stay on that tab until it is done.
-3. In Figma, run the Skrincute plugin and drop the downloaded `.skrincute` file onto its panel.
-
-It captures the page as you see it, including pages you are signed in to, so check a file before you share it.
-
-The extension uses the same capture engine as the server. After changing anything in `server/`, run `node extension/build.js`. Test it with `node server/test/extension.js`.
+3. In Figma, run Skrincute, paste a page URL and click **Capture page**.
 
 ## Sizes
 
@@ -44,3 +51,7 @@ Animation and section names are guessed automatically, so check them and edit th
 ## Later: online
 
 `server/Dockerfile` is ready for a container host. Set the `API_KEY` variable, then enter the same address and key in the plugin. Put it behind HTTPS.
+
+## Development
+
+The extension uses the same capture engine as the server. After changing anything in `server/`, run `node extension/build.js`. Test it with `node server/test/extension.js`.
